@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
+import androidx.core.view.doOnNextLayout
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -227,7 +228,7 @@ class CatalogPage(
         } else if (CatalogStore.contains(profile, item.media)) R.string.next_catalog_remove else R.string.next_catalog_save)
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
     }
-    private inner class Shelf(title: Int, private val upcoming: Boolean) {
+    private inner class Shelf(title: Int, private val upcoming: Boolean, private val hideWhenEmpty: Boolean) {
         val heading = label(21f, fg, true).apply { setText(title); setPadding(0, dp(18), 0, dp(8)) }
         val empty = label(14f, sub).apply { setPadding(0, dp(6), 0, dp(12)) }
         val adapter = CardAdapter(upcoming)
@@ -240,13 +241,28 @@ class CatalogPage(
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             itemAnimator = null
         }
-        init { body.addView(heading); body.addView(empty); body.addView(recycler, LinearLayout.LayoutParams(-1, dp(if (tv) 220 else 210))) }
+        init {
+            if (hideWhenEmpty) { heading.isVisible = false; empty.isVisible = false; recycler.isVisible = false }
+            body.addView(heading); body.addView(empty)
+            body.addView(recycler, LinearLayout.LayoutParams(-1, dp(if (tv) 220 else 210)))
+        }
         fun bind(items: List<CatalogCard>, message: Int) {
-            recycler.isVisible = items.isNotEmpty(); empty.isVisible = items.isEmpty(); empty.setText(message)
+            val populated = items.isNotEmpty()
+            val recoverFocus = tv && hideWhenEmpty && !populated && recycler.hasFocus()
+            heading.isVisible = populated || !hideWhenEmpty
+            recycler.isVisible = populated
+            empty.isVisible = !populated && !hideWhenEmpty
+            empty.setText(message)
             adapter.submitList(items)
+            // Removing the final focused card must not strand TV focus on a now-hidden shelf.
+            if (recoverFocus) body.doOnNextLayout {
+                if (isShown && hasWindowFocus() && (findFocus() == null || findFocus() === this@CatalogPage)) requestEntryFocus()
+            }
         }
     }
-    private fun shelf(key: String, title: Int) { rows[key] = Shelf(title, key == "upcoming") }
+    private fun shelf(key: String, title: Int) {
+        rows[key] = Shelf(title, key == "upcoming", key in setOf("mine", "resume", "pending"))
+    }
     private fun messageFor(section: CatalogSection): Int = when {
         section in state.loading -> R.string.next_tracking_loading
         section in state.failures -> R.string.next_catalog_unavailable
@@ -284,7 +300,7 @@ class CatalogPage(
             remote.filterNot { CatalogStore.isPending(state.profile, it.media) }.forEach { add(CatalogCard(it)) }
             rows["mine"]?.bind(mine, R.string.next_catalog_list_empty)
             val pending = CatalogStore.pending(state.profile).map { title -> CatalogCard(catalog.firstOrNull { CatalogIdentity.same(it.media, title) } ?: CatalogEntry(title, null, null, null, null)) }
-            rows["pending"]?.let { shelf -> shelf.bind(pending, R.string.next_catalog_no_titles); shelf.heading.isVisible = pending.isNotEmpty(); shelf.empty.isVisible = false }
+            rows["pending"]?.bind(pending, R.string.next_catalog_no_titles)
             rows["resume"]?.bind(state.resume.map { CatalogCard(null, it, true) }, R.string.next_catalog_resume_empty)
             rows["recommended"]?.bind(entries(CatalogSection.RECOMMENDED), messageFor(CatalogSection.RECOMMENDED))
         }
