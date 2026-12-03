@@ -14,12 +14,18 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.tracking.CatalogEntry
+import com.lagradost.cloudstream3.tracking.TrackingKind
+import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
 import com.lagradost.cloudstream3.ui.BaseAdapter
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 
 sealed interface SearchGridRow {
     val key: String
     data class Title(val group: SearchGroup) : SearchGridRow { override val key = group.key }
+    data class CatalogTitle(val entry: CatalogEntry, val provider: String) : SearchGridRow {
+        override val key = "catalog:${entry.media.kind}:${entry.media.ids["trakt"] ?: "${entry.media.year}:${entry.media.title}"}"
+    }
     data class Header(val provider: String) : SearchGridRow { override val key = "header:$provider" }
     data class More(val provider: String) : SearchGridRow { override val key = "more:$provider" }
 }
@@ -29,6 +35,7 @@ class SearchGridAdapter(
     private val recycler: RecyclerView,
     private val open: (SearchGroup, SearchClickCallback) -> Unit,
     private val more: (String) -> Unit,
+    private val openCatalog: (CatalogEntry) -> Unit,
 ) : ListAdapter<SearchGridRow, RecyclerView.ViewHolder>(object : DiffUtil.ItemCallback<SearchGridRow>() {
     override fun areItemsTheSame(old: SearchGridRow, new: SearchGridRow) = old.key == new.key
     override fun areContentsTheSame(old: SearchGridRow, new: SearchGridRow) = old == new
@@ -44,7 +51,7 @@ class SearchGridAdapter(
         columns = count
         if (itemCount > 0) notifyItemRangeChanged(0, itemCount, "resize")
     }
-    fun fullSpan(position: Int) = getItem(position) !is SearchGridRow.Title
+    fun fullSpan(position: Int) = getItem(position) !is SearchGridRow.Title && getItem(position) !is SearchGridRow.CatalogTitle
     fun setLoading(provider: String, value: Boolean) {
         if (value) loading.add(provider) else loading.remove(provider)
         val index = currentList.indexOfFirst { it is SearchGridRow.More && it.provider == provider }
@@ -53,6 +60,7 @@ class SearchGridAdapter(
     fun clearLoading() { loading.clear() }
     override fun getItemViewType(position: Int) = when (getItem(position)) {
         is SearchGridRow.Title -> 0
+        is SearchGridRow.CatalogTitle -> 3
         is SearchGridRow.Header -> 1
         is SearchGridRow.More -> 2
     }
@@ -60,7 +68,7 @@ class SearchGridAdapter(
     private class Label(val text: TextView) : RecyclerView.ViewHolder(text)
     override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
         val context = parent.context
-        if (type == 0) {
+        if (type == 0 || type == 3) {
             val root = LayoutInflater.from(context).inflate(R.layout.search_result_grid_expanded, parent, false) as LinearLayout
             val label = TextView(context).apply {
                 textSize = 11f
@@ -109,6 +117,24 @@ class SearchGridAdapter(
                 val label = if (count > 1) holder.itemView.resources.getQuantityString(R.plurals.next_search_source_count, count, count) else row.group.primary.apiName
                 holder.label.text = label
                 holder.itemView.contentDescription = "${row.group.primary.name} · $label"
+            }
+            is SearchGridRow.CatalogTitle -> {
+                holder as Poster
+                size(holder)
+                val context = holder.itemView.context
+                val entry = row.entry
+                val type = context.getString(when (entry.media.kind) {
+                    TrackingKind.MOVIE -> R.string.movies; TrackingKind.SHOW -> R.string.tv_series; TrackingKind.ANIME -> R.string.anime
+                })
+                holder.image.loadImage(entry.media.posterUrl)
+                holder.itemView.findViewById<TextView>(R.id.imageText).apply { text = entry.media.title; isVisible = true }
+                listOf(R.id.text_quality, R.id.text_is_dub, R.id.text_is_sub, R.id.text_rating, R.id.text_flag, R.id.episode_text, R.id.watchProgress).forEach { id ->
+                    holder.itemView.findViewById<View>(id)?.isVisible = false
+                }
+                holder.label.text = listOfNotNull(entry.media.year?.toString(), type).joinToString(" · ")
+                holder.itemView.contentDescription = "${entry.media.title} · ${holder.label.text}"
+                holder.itemView.setOnClickListener { openCatalog(entry) }
+                holder.itemView.setOnLongClickListener(null)
             }
             is SearchGridRow.Header -> (holder as Label).text.text = row.provider
             is SearchGridRow.More -> (holder as Label).text.apply {

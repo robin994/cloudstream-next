@@ -10,6 +10,15 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKeys
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.tracking.CatalogEntry
+import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider
+import com.lagradost.cloudstream3.tracking.TrackingRegistry
+import com.lagradost.cloudstream3.ui.catalog.CatalogIdentity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
@@ -33,6 +42,9 @@ data class ExpandableSearchList(
     var list: List<SearchResponse>, var currentPage: Int, var hasNext: Boolean,
 )
 
+data class CatalogSearchState(val query: String = "", val provider: String? = null, val items: List<CatalogEntry> = emptyList(), val loading: Boolean = false, val failed: Boolean = false)
+data class SourceSearchState(val query: String = "", val total: Int = 0, val finished: Int = 0, val failures: Int = 0)
+
 const val SEARCH_HISTORY_KEY = "search_history"
 
 class SearchViewModel : ViewModel() {
@@ -52,13 +64,26 @@ class SearchViewModel : ViewModel() {
 
     private var suggestionJob: Job? = null
 
-    private var repos = apis.withLock { apis.map { APIRepository(it) } }
+    private val _catalogSearch = MutableLiveData(CatalogSearchState())
+    val catalogSearch: LiveData<CatalogSearchState> = _catalogSearch
+    private val _sourceSearch = MutableLiveData(SourceSearchState())
+    val sourceSearch: LiveData<SourceSearchState> = _sourceSearch
+    private var catalogJob: Job? = null
+    private val metadataCache = LinkedHashMap<String, Pair<Long, List<CatalogEntry>>>(16, .75f, true)
+    private var activeTypes: Set<TvType> = emptySet()
+    private var currentProviders: Set<String> = emptySet()
+    private var activeCatalog = false
+    private var searchProfile: String? = null
+    @Volatile private var repos = apis.withLock { apis.map { APIRepository(it) } }
 
     fun clearSearch() {
         onGoingSearch?.cancel()
+        catalogJob?.cancel()
         synchronized(searchStateLock) {
             currentSearchIndex++
             lastQuery = null
+            _catalogSearch.postValue(CatalogSearchState())
+            _sourceSearch.postValue(SourceSearchState())
             expandableSearches.clear()
             _searchResponse.postValue(Resource.Success(ExpandableSearchList(emptyList(), 0, false)))
             _currentSearch.postValue(emptyMap())
@@ -92,18 +117,74 @@ class SearchViewModel : ViewModel() {
         isQuickSearch: Boolean = false,
         browseFilter: BrowseFilter = BrowseFilter(),
         strictProviders: Boolean = false,
+        includeCatalog: Boolean = false,
+        types: Set<TvType> = emptySet(),
+        saveHistory: Boolean = true,
     ) {
+        // Refresh the registry at submission: extension loading may finish after this ViewModel is created.
+        reloadRepos()
+        if (saveHistory && query.length >= 2 && !isQuickSearch) rememberQuery(query)
         onGoingSearch?.cancel()
+        catalogJob?.cancel()
         val index = synchronized(searchStateLock) {
             currentSearchIndex++
             lastQuery = query
+            searchProfile = currentAccount
             activeBrowseFilter = browseFilter
+            activeTypes = types.toSet()
+            currentProviders = providersActive.toSet()
+            activeCatalog = includeCatalog
+            _catalogSearch.postValue(CatalogSearchState(query = query))
+            _sourceSearch.postValue(SourceSearchState(query = query))
             expandableSearches.clear()
             _currentSearch.postValue(emptyMap())
             _searchResponse.postValue(Resource.Loading())
             currentSearchIndex
         }
-        onGoingSearch = search(query, providersActive, ignoreSettings, isQuickSearch, browseFilter, strictProviders, index)
+        onGoingSearch = search(query, providersActive, ignoreSettings, isQuickSearch, browseFilter, strictProviders, index, types)
+        if (includeCatalog && !isQuickSearch && query.length >= 2) searchCatalog(query, index)
+    }
+
+    fun sameRequest(query: String, providers: Set<String>, includeCatalog: Boolean, types: Set<TvType>): Boolean = synchronized(searchStateLock) {
+        lastQuery == query && searchProfile == currentAccount && currentProviders == providers && activeCatalog == includeCatalog && activeTypes == types &&
+            (onGoingSearch?.isActive == true || catalogJob?.isActive == true || expandableSearches.values.any { it.list.isNotEmpty() } || _catalogSearch.value?.let { it.query == query && it.items.isNotEmpty() } == true)
+    }
+
+    fun resultsFor(query: String?): Map<String, ExpandableSearchList> = synchronized(searchStateLock) {
+        if (query != null && query == lastQuery && searchProfile == currentAccount) snapshotSearches() else emptyMap()
+    }
+
+    fun rememberQuery(query: String) {
+        if (query.length < 2) return
+        val key = query.hashCode().toString()
+        setKey("$currentAccount/$SEARCH_HISTORY_KEY", key, SearchHistoryItem(System.currentTimeMillis(), query, emptyList(), key))
+        updateHistory()
+    }
+
+    private fun searchCatalog(query: String, index: Int) {
+        val profile = currentAccount
+        val provider = TrackingRegistry.active(profile) as? CatalogMetadataProvider ?: return
+        val identity = TrackingRegistry.identity(profile)
+        val key = "$identity|${provider.id}|${SearchIdentity.title(query)}"
+        val cached = metadataCache[key]?.takeIf { System.currentTimeMillis() - it.first < 300_000 }?.second
+        _catalogSearch.postValue(CatalogSearchState(query, provider.name, cached.orEmpty(), loading = cached == null))
+        if (cached != null) return
+        catalogJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { provider.search(identity, query, 32).take(32) }
+                ensureActive()
+                if (index != currentSearchIndex || profile != currentAccount || TrackingRegistry.active(profile) !== provider) return@launch
+                val normalized = CatalogIdentity.normalizedTitle(query)
+                val items = result.distinctBy { entry -> entry.media.ids["trakt"]?.let { "${entry.media.kind}:$it" } ?: "${entry.media.kind}:${entry.media.year}:${SearchIdentity.title(entry.media.title)}" }
+                    .sortedBy { entry -> val name = CatalogIdentity.normalizedTitle(entry.media.title); when { name == normalized -> 0; name.startsWith(normalized) -> 1; else -> 2 } }
+                metadataCache[key] = System.currentTimeMillis() to items
+                while (metadataCache.size > 24) metadataCache.remove(metadataCache.keys.first())
+                _catalogSearch.value = CatalogSearchState(query, provider.name, items)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (index == currentSearchIndex && profile == currentAccount) _catalogSearch.value = CatalogSearchState(query, provider.name, failed = true)
+            }
+        }
     }
 
     fun updateHistory() = ioSafe {
@@ -169,7 +250,7 @@ class SearchViewModel : ViewModel() {
                 if (index != currentSearchIndex) return null
                 val current = expandableSearches[name] ?: return null
                 val value = next.value
-                val items = (current.list + filter.apply(value.items)).distinctBy { it.url }
+                val items = (current.list + filter.apply(value.items).filter { activeTypes.isEmpty() || it.type in activeTypes }).distinctBy { it.url }
                 expandableSearches[name] = ExpandableSearchList(items, page, value.hasNext)
                 _currentSearch.postValue(snapshotSearches())
                 _searchResponse.postValue(Resource.Success(bundleSearch(expandableSearches)))
@@ -212,6 +293,7 @@ class SearchViewModel : ViewModel() {
         browseFilter: BrowseFilter = BrowseFilter(),
         strictProviders: Boolean = false,
         currentIndex: Int,
+        types: Set<TvType>,
     ) =
         viewModelScope.launchSafe {
             if (query.length <= 1) {
@@ -219,32 +301,26 @@ class SearchViewModel : ViewModel() {
                 return@launchSafe
             }
 
-            if (!isQuickSearch) {
-                val key = query.hashCode().toString()
-                setKey(
-                    "$currentAccount/$SEARCH_HISTORY_KEY",
-                    key,
-                    SearchHistoryItem(
-                        searchedAt = System.currentTimeMillis(),
-                        searchText = query,
-                        type = emptyList(), // TODO implement tv type
-                        key = key,
-                    )
-                )
-                updateHistory()
-            }
-
             withContext(Dispatchers.IO) { // This interrupts UI otherwise
-                repos.filter { a ->
+                val selected = repos.filter { a ->
                     (ignoreSettings || ((!strictProviders && providersActive.isEmpty()) || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
-                }.amap { a -> // Parallel
+                }
+                var finished = 0
+                var failures = 0
+                synchronized(searchStateLock) {
+                    if (currentSearchIndex != currentIndex) return@withContext
+                    _sourceSearch.postValue(SourceSearchState(query, selected.size))
+                }
+                selected.amap { a -> // Parallel
                     val search = if (isQuickSearch) a.quickSearch(query) else a.search(query, 1)
                     synchronized(searchStateLock) {
-                        if (currentSearchIndex != currentIndex) return@amap
+                        if (currentSearchIndex != currentIndex || searchProfile != currentAccount) return@amap
                         if (search is Resource.Success) {
                             val searchValue = search.value
-                            expandableSearches[a.name] = ExpandableSearchList(browseFilter.apply(searchValue.items), 1, searchValue.hasNext)
-                        }
+                            expandableSearches[a.name] = ExpandableSearchList(browseFilter.apply(searchValue.items).filter { types.isEmpty() || it.type in types }, 1, searchValue.hasNext)
+                        } else failures++
+                        finished++
+                        _sourceSearch.postValue(SourceSearchState(query, selected.size, finished, failures))
                         _currentSearch.postValue(snapshotSearches())
                     }
                 }

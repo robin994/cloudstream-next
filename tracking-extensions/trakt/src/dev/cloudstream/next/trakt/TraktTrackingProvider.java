@@ -11,6 +11,8 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider;
+import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider;
+import com.lagradost.cloudstream3.tracking.CatalogInfo;
 import com.lagradost.cloudstream3.tracking.CatalogEpisode;
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
@@ -22,7 +24,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements CatalogEpisodeProvider {
+final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMetadataProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -43,6 +45,14 @@ final class TraktTrackingProvider implements CatalogEpisodeProvider {
         TraktApi.Reply reply=api.auth("/oauth/token",client,request);
         if(reply.code==400||reply.code==401){try{if("invalid_grant".equals(reply.object().optString("error")))session.clear(profile);}catch(Exception ignored){}}
         token=reply.success().object();check();session.save(profile,client,token);return token.getString("access_token");
+    }
+    @Override public List<CatalogEntry> search(String profile,String query,int limit){
+        try {check();return api.search(session.client(profile),null,query,limit);}
+        catch(Exception e){throw new IllegalStateException("Trakt catalog search unavailable",e);}
+    }
+    @Override public CatalogInfo details(String profile,TrackingTitle media,String language){
+        try {check();return api.details(session.client(profile),null,media,language);}
+        catch(Exception e){throw new IllegalStateException("Trakt title details unavailable",e);}
     }
     @Override public List<CatalogEpisode> episodes(String profile,TrackingTitle title){
         try {String token=access(profile);return api.episodes(session.client(profile),token,title);}

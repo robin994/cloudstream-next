@@ -97,4 +97,13 @@
     <string name="next_catalog_try_alternative">Provo la sorgente di riproduzione successiva…</string>
     <string name="next_catalog_primary_source">Sorgente primaria di riproduzione</string>
     <string name="next_catalog_primary_summary">%1$s · Prova prima questa sorgente per i titoli del catalogo, poi le altre abilitate.</string>
+    <string name="next_search_catalog_header">Catalogo · %1$s</string>
+    <string name="next_search_source_results">Risultati dalle sorgenti</string>
+    <string name="next_search_failed_partial">Alcuni servizi non hanno completato la ricerca. Controlla le sorgenti e riprova.</string>
+    <string name="next_catalog_runtime">%d min</string>
+    <string name="next_catalog_full_overview">Trama completa</string>
+    <string name="next_catalog_metadata_credit">Dati del catalogo: %1$s</string>
+    <string name="next_catalog_episodes_unavailable">Elenco episodi non disponibile. Seleziona stagione ed episodio manualmente.</string>
+    <string name="next_catalog_prev_page">Precedenti</string>
+    <string name="next_catalog_next_page">Successivi</string>
 </resources>

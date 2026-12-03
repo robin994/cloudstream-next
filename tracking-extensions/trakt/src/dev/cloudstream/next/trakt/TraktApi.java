@@ -1,6 +1,8 @@
 package dev.cloudstream.next.trakt;
 
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
+import com.lagradost.cloudstream3.tracking.CatalogInfo;
+import java.net.URLEncoder;
 import com.lagradost.cloudstream3.tracking.CatalogEpisode;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
@@ -139,6 +141,52 @@ final class TraktApi {
         List<CatalogEntry> entries = new ArrayList<>();
         for (Ranked r : ranked) entries.add(r.entry);
         return unique(entries, n);
+    }
+    List<CatalogEntry> search(String client, String token, String query, int limit) throws Exception {
+        final int n = Math.max(1, Math.min(40, limit));
+        if (query == null || query.trim().isEmpty()) return new ArrayList<>();
+        // Escape the documented query syntax; the user's title is literal text, not a query expression.
+        String literal = query.replaceAll("([+\\-!(){}\\[\\]^\"~*?:/\\\\&|])", "\\\\$1");
+        JSONArray rows = api("/search/movie,show?query="+URLEncoder.encode(literal, "UTF-8")+"&limit="+n+"&extended=full",client,token,null).array();
+        List<CatalogEntry> entries = new ArrayList<>();
+        for (int i=0;i<rows.length();i++) {
+            JSONObject row=rows.optJSONObject(i); if(row==null) continue;
+            String type=row.optString("type");
+            CatalogEntry item = "movie".equals(type) ? entry(row.optJSONObject("movie"),TrackingKind.MOVIE,null,null)
+                : "show".equals(type) ? entry(row.optJSONObject("show"),TrackingKind.SHOW,null,null) : null;
+            if(item!=null) entries.add(item);
+        }
+        return unique(entries,n);
+    }
+    private static String text(JSONObject obj,String key) {
+        if(obj==null || obj.isNull(key)) return null;
+        String value=obj.optString(key,"").trim(); return value.isEmpty()?null:value;
+    }
+    CatalogInfo details(String client,String token,TrackingTitle target,String language)throws Exception {
+        String id=target.getIds().get("trakt");
+        if(id==null || !id.matches("[0-9]+"))return null;
+        String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id;
+        JSONObject media=api(path+"?extended=full",client,token,null).object();
+        CatalogEntry item=entry(media,target.getKind(),null,null);
+        if(item==null || !id.equals(item.getMedia().getIds().get("trakt")))return null;
+        List<String> aliases=new ArrayList<>();
+        aliases.add(target.getTitle()); aliases.add(item.getMedia().getTitle());
+        String original=text(media,"original_title"); if(original!=null)aliases.add(original);
+        String translated=null, description=null;
+        if(language!=null && language.matches("[a-z]{2}") && !"en".equals(language)) {
+            try {
+                JSONArray translations=api(path+"/translations/"+language,client,token,null).array();
+                for(int i=0;i<translations.length();i++) {
+                    JSONObject t=translations.optJSONObject(i);String name=text(t,"title");
+                    if(name!=null){aliases.add(name);if(translated==null)translated=name;}
+                    if(description==null)description=text(t,"overview");
+                }
+            } catch(Exception ignored) { /* Optional metadata; preserve the summary. */ }
+        }
+        List<String> genres=new ArrayList<>(); JSONArray raw=media.optJSONArray("genres");
+        if(raw!=null)for(int i=0;i<raw.length();i++) {String genre=raw.optString(i,"");if(!genre.isEmpty())genres.add(genre);}
+        int runtime=media.optInt("runtime",0); double rating=media.optDouble("rating",0);
+        return new CatalogInfo(item,aliases,translated,description,genres,runtime>0?runtime:null,text(media,"certification"),rating>0&&rating<=10?rating:null,image(media,"clearlogo"),text(media,"tagline"));
     }
     List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
         String id=title.getIds().get("trakt");

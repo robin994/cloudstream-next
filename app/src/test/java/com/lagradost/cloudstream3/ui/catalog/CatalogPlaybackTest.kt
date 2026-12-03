@@ -56,4 +56,24 @@ class CatalogPlaybackTest {
         assertFalse(CatalogPlaybackMatch.coordinate(coords, 2, 4, DubStatus.None))
         assertTrue(CatalogPlaybackMatch.coordinate(CatalogCoordinates(1, 1), null, 1, DubStatus.None))
     }
+    @Test fun punctuationAndOfficialAliasesMatchWithoutConfusingSequels() = runBlocking {
+        val target = TrackingTitle("Example-Man: New Day", TrackingKind.MOVIE, 2026, emptyMap())
+        val page = source.newMovieLoadResponse("Exampleman - New Day", "https://example.test/one", TvType.Movie, "fixture") { year = 2026 }
+        assertTrue(CatalogPlaybackMatch.title(target, page, null))
+        page.name = "L’eroe: un nuovo giorno"
+        assertTrue(CatalogPlaybackMatch.title(target, page, null, listOf("L'eroe - Un nuovo giorno")))
+        page.name = "Example-Man: New Day 2"
+        assertFalse(CatalogPlaybackMatch.title(target, page, null))
+        page.name = "Example-Man: New Day"
+        page.year = 2002
+        assertFalse(CatalogPlaybackMatch.title(target, page, null))
+        assertFalse(CatalogPlaybackMatch.title(target, page, null, fromIdLookup = true))
+        page.year = null
+        assertFalse(CatalogPlaybackMatch.title(target, page, null))
+        assertTrue(CatalogPlaybackMatch.title(target, page, null, fromIdLookup = true))
+        val queries = CatalogIdentity.queryVariants(target.title, listOf("L'eroe: un nuovo giorno"))
+        assertTrue(queries.contains("ExampleMan New Day"))
+        assertTrue(queries.contains("L'eroe: un nuovo giorno"))
+    }
+
 }

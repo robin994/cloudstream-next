@@ -11,6 +11,8 @@ import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.LoadResponse.Companion.getImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getTMDbId
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.syncproviders.SyncIdName
+import kotlinx.coroutines.withTimeoutOrNull
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.ProviderType
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
@@ -26,7 +28,6 @@ import com.lagradost.cloudstream3.ui.result.ResultEpisode
 import com.lagradost.cloudstream3.ui.result.buildResultEpisode
 import com.lagradost.cloudstream3.ui.result.getId
 import com.lagradost.cloudstream3.ui.search.SearchIdentity
-import com.lagradost.cloudstream3.utils.AppContextUtils.filterProviderByPreferredMedia
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiSettings
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiDubstatusSettings
 import com.lagradost.cloudstream3.utils.DataStoreHelper
@@ -45,7 +46,7 @@ object CatalogPlaybackPreferences {
     fun setPrimary(profile: String, name: String?) { setKey(key(profile), name.orEmpty()) }
     fun eligible(context: Context): List<MainAPI> {
         val allowed = context.getApiSettings()
-        return context.filterProviderByPreferredMedia(hasHomePageIsRequired = false)
+        return APIHolder.apis.withLock { APIHolder.apis.toList() }
             .filter { it.providerType == ProviderType.DirectProvider && it.name in allowed && it.supportedTypes.any { type -> CatalogIdentity.kind(type) != null } }
             .distinctBy { it.name }
     }
@@ -61,7 +62,7 @@ data class CatalogResolved(val page: LoadResponse, val episodes: List<ResultEpis
 
 /** Resolve title identity before using provider-specific episode data. */
 object CatalogPlaybackMatch {
-    fun title(target: TrackingTitle, page: LoadResponse, searchYear: Int?): Boolean {
+    fun title(target: TrackingTitle, page: LoadResponse, searchYear: Int?, aliases: List<String> = emptyList(), fromIdLookup: Boolean = false): Boolean {
         if (page.comingSoon || !CatalogIdentity.compatible(target.kind, CatalogIdentity.kind(page.type))) return false
         val actualIds = buildMap {
             page.getImdbId()?.let { put("imdb", it) }
@@ -71,8 +72,11 @@ object CatalogPlaybackMatch {
         val shared = target.ids.keys.intersect(actualIds.keys).filter { !target.ids[it].isNullOrBlank() }
         if (shared.any { target.ids[it] != actualIds[it] }) return false
         if (shared.isNotEmpty()) return true
-        if (SearchIdentity.title(target.title) != SearchIdentity.title(page.name)) return false
         val year = page.year?.takeIf { it > 0 } ?: searchYear
+        if (year != null && target.year != null && year != target.year) return false
+        // The extension explicitly supports a typed external-ID lookup; still reject known contradictions.
+        if (fromIdLookup) return true
+        if (!CatalogIdentity.matchesTitle(page.name, listOf(target.title) + aliases)) return false
         return target.year == null || year == target.year
     }
 
@@ -123,7 +127,7 @@ object CatalogPlaybackMatch {
 }
 
 /** Search/load happens only as part of Play. A successful response is retained for this playback session. */
-class CatalogResolver(context: Context, val target: TrackingTitle) {
+class CatalogResolver(context: Context, val target: TrackingTitle, private val aliases: List<String> = emptyList()) {
     private val profile = DataStoreHelper.currentAccount
     private val identity = TrackingRegistry.identity(profile)
     private val context = context.applicationContext
@@ -141,20 +145,56 @@ class CatalogResolver(context: Context, val target: TrackingTitle) {
         val api = available(name) ?: return null
         val page = pages[name] ?: run {
             val repo = APIRepository(api)
-            val search = repo.search(target.title, 1)
-            currentCoroutineContext().ensureActive()
-            if (search !is Resource.Success || !active()) return null
-            val candidates = search.value.items.filter { it.apiName == name && CatalogIdentity.candidate(target, it) }.distinctBy { it.url }
-            // More than five exact-name candidates is too ambiguous for unattended playback.
-            if (candidates.isEmpty() || candidates.size > 5) return null
-            val verified = mutableListOf<LoadResponse>()
-            for (candidate in candidates) {
-                val loaded = repo.load(candidate.url)
+            // Prefer a source's advertised typed ID lookup. Never construct or guess provider URLs.
+            val idLookups = listOf("imdb" to SyncIdName.Imdb, "trakt" to SyncIdName.Trakt,
+                "anilist" to SyncIdName.Anilist, "mal" to SyncIdName.MyAnimeList, "kitsu" to SyncIdName.Kitsu)
+            var direct: LoadResponse? = null
+            for ((key, type) in idLookups) {
+                val id = target.ids[key]?.takeIf { it.isNotBlank() && it != "null" } ?: continue
+                if (type !in api.supportedSyncNames) continue
+                val url = try { withTimeoutOrNull(8_000L) { api.getLoadUrl(type, id) } }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 currentCoroutineContext().ensureActive()
                 if (!active()) return null
-                if (loaded is Resource.Success && loaded.value.apiName == name && CatalogPlaybackMatch.title(target, loaded.value, SearchIdentity.year(candidate))) verified.add(loaded.value)
+                if (url.isNullOrBlank()) continue
+                val loaded = repo.load(url)
+                currentCoroutineContext().ensureActive()
+                if (!active()) return null
+                if (loaded is Resource.Success && loaded.value.apiName == name && CatalogPlaybackMatch.title(target, loaded.value, null, aliases, fromIdLookup = true)) {
+                    direct = loaded.value; break
+                }
             }
-            val match = verified.distinctBy { it.uniqueUrl }.singleOrNull() ?: return null
+            val match = direct ?: run {
+                val seen = mutableSetOf<String>()
+                // Try canonical and official translated titles, then punctuation-normalized spelling.
+                for (query in CatalogIdentity.queryVariants(target.title, aliases)) {
+                    if (!active()) return null
+                    val found = mutableListOf<com.lagradost.cloudstream3.SearchResponse>()
+                    for (pageNumber in 1..2) {
+                        val search = repo.search(query, pageNumber)
+                        currentCoroutineContext().ensureActive()
+                        if (!active()) return null
+                        if (search !is Resource.Success) break
+                        found.addAll(search.value.items.filter { it.apiName == name && CatalogIdentity.candidate(target, it, aliases) })
+                        if (found.isNotEmpty() || !search.value.hasNext) break
+                    }
+                    val candidates = found.distinctBy { it.url }
+                    if (candidates.isEmpty() || candidates.size > 5) continue
+                    val verified = mutableListOf<LoadResponse>()
+                    for (candidate in candidates) {
+                        if (!seen.add(candidate.url)) continue
+                        val loaded = repo.load(candidate.url)
+                        currentCoroutineContext().ensureActive()
+                        if (!active()) return null
+                        if (loaded is Resource.Success && loaded.value.apiName == name && CatalogPlaybackMatch.title(target, loaded.value, SearchIdentity.year(candidate), aliases)) verified.add(loaded.value)
+                    }
+                    val matches = verified.distinctBy { it.uniqueUrl }
+                    // Multiple verified editions must not be resolved arbitrarily.
+                    if (matches.size > 1) return null
+                    if (matches.size == 1) { direct = matches.first(); break }
+                }
+                direct ?: return null
+            }
             pages[name] = match
             match
         }

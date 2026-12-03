@@ -122,4 +122,13 @@
     <string name="next_catalog_try_alternative">Trying the next playback source…</string>
     <string name="next_catalog_primary_source">Primary catalog playback source</string>
     <string name="next_catalog_primary_summary">%1$s · Try this source first when playing a catalog title; fall back to other enabled sources.</string>
+    <string name="next_search_catalog_header">Catalog · %1$s</string>
+    <string name="next_search_source_results">Source results</string>
+    <string name="next_search_failed_partial">Some services could not complete the search. Check sources and try again.</string>
+    <string name="next_catalog_runtime">%d min</string>
+    <string name="next_catalog_full_overview">Full synopsis</string>
+    <string name="next_catalog_metadata_credit">Metadata: %1$s</string>
+    <string name="next_catalog_episodes_unavailable">Episode metadata unavailable. Choose season and episode manually.</string>
+    <string name="next_catalog_prev_page">Previous</string>
+    <string name="next_catalog_next_page">Next</string>
 </resources>

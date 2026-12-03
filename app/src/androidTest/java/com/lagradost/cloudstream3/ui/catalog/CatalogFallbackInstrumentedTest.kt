@@ -58,7 +58,7 @@ class CatalogFallbackInstrumentedTest {
         val b = fixture("FixtureB", true)
         val c = fixture("FixtureC", true)
         try {
-            prefs.edit().putStringSet(langKey, setOf(AllLanguagesName)).putStringSet(mediaKey, setOf(TvType.Movie.ordinal.toString())).commit()
+            prefs.edit().putStringSet(langKey, setOf(AllLanguagesName)).putStringSet(mediaKey, setOf(TvType.Anime.ordinal.toString())).commit()
             APIHolder.apis = atomicListOf<MainAPI>(a, b, c)
             APIHolder.apiMap = null
             CatalogPlaybackPreferences.setPrimary(profile, a.name)

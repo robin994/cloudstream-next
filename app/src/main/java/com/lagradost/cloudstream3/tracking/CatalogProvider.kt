@@ -22,3 +22,22 @@ interface CatalogEpisodeProvider : CatalogProvider {
 }
 
 data class CatalogEpisode(val season: Int, val episode: Int, val title: String?)
+
+/** Search and details are independent metadata capabilities, not video availability. */
+interface CatalogMetadataProvider : CatalogProvider {
+    fun search(profileId: String, query: String, limit: Int): List<CatalogEntry>
+    fun details(profileId: String, media: TrackingTitle, language: String): CatalogInfo?
+}
+
+data class CatalogInfo(
+    val entry: CatalogEntry,
+    val aliases: List<String>,
+    val localizedTitle: String?,
+    val localizedOverview: String?,
+    val genres: List<String>,
+    val runtimeMinutes: Int?,
+    val certification: String?,
+    val rating: Double?,
+    val logoUrl: String?,
+    val tagline: String?,
+)
