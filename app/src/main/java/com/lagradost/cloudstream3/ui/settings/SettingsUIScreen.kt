@@ -170,8 +170,8 @@ object SettingsUIScreen : SearchableSettings {
 
                     Preference.PreferenceItem.SwitchPreference(
                         preference = settings.ui.advancedSearch,
-                        title = stringResource(R.string.advanced_search),
-                        subtitle = stringResource(R.string.advanced_search_des),
+                        title = stringResource(R.string.next_search_group_duplicates),
+                        subtitle = stringResource(R.string.next_search_group_duplicates_desc),
                         icon = painterResource(R.drawable.search_icon)
                     ),
                     Preference.PreferenceItem.SwitchPreference(

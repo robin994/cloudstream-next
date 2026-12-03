@@ -22,6 +22,11 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.doOnLayout
@@ -34,7 +39,6 @@ import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKeys
 import com.lagradost.cloudstream3.CommonActivity.showToast
-import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.MainActivity.Companion.afterPluginsLoadedEvent
@@ -47,20 +51,17 @@ import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.ui.APIRepository
-import com.lagradost.cloudstream3.ui.BaseAdapter
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.home.HomeFragment
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.bindChips
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.currentSpan
-import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.loadHomepageList
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.updateChips
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.next.BrowseFilter
 import com.lagradost.cloudstream3.ui.next.SearchScope
-import com.lagradost.cloudstream3.ui.home.ParentItemAdapter
-import com.lagradost.cloudstream3.ui.result.FOCUS_SELF
+import com.lagradost.cloudstream3.ui.result.ResultFragment
+import com.lagradost.cloudstream3.utils.UIHelper.navigate
 import com.lagradost.cloudstream3.ui.result.setLinearListLayout
-import com.lagradost.cloudstream3.ui.setRecycledViewPool
 import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
 import com.lagradost.cloudstream3.ui.settings.Globals.TV
@@ -85,7 +86,6 @@ import com.lagradost.cloudstream3.utils.UIHelper.fixSystemBarsPadding
 import com.lagradost.cloudstream3.utils.UIHelper.getSpanCount
 import com.lagradost.cloudstream3.utils.UIHelper.hideKeyboard
 import java.util.Locale
-import java.util.concurrent.locks.ReentrantLock
 
 class SearchFragment : BaseFragment<FragmentSearchBinding>(
     BaseFragment.BindingCreator.Bind(FragmentSearchBinding::bind)
@@ -176,7 +176,11 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         if (query.isNullOrBlank()) return
         submittedQuery = query.trim()
         searchViewModel.clearSuggestions()
-        (binding?.searchMasterRecycler?.adapter as? BaseAdapter<*, *>)?.clearState()
+        (binding?.searchMasterRecycler?.adapter as? SearchGridAdapter)?.let {
+            it.clearLoading()
+            it.submitList(emptyList())
+        }
+        binding?.searchMasterRecycler?.scrollToPosition(0)
         context?.let { ctx ->
             val eligible = ctx.filterProviderByPreferredMedia(hasHomePageIsRequired = false)
                 .filter { it.name in ctx.getApiSettings() }
@@ -233,17 +237,8 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         // chips bound for saved preferences and the advanced source selector.
         binding.tvtypesChipsScroll.root.visibility = View.GONE
         binding.apply {
-            val adapter =
-                SearchAdapter(
-                    searchAutofitResults,
-                ) { callback ->
-                    SearchHelper.handleSearchClickCallback(callback)
-                }
-
-            searchRoot.findViewById<TextView>(androidx.appcompat.R.id.search_src_text)?.tag =
-                "tv_no_focus_tag"
-            searchAutofitResults.setRecycledViewPool(SearchAdapter.sharedPool)
-            searchAutofitResults.adapter = adapter
+            searchRoot.findViewById<TextView>(androidx.appcompat.R.id.search_src_text)?.tag = "tv_no_focus_tag"
+            searchAutofitResults.isVisible = false // legacy binding, kept for upstream compatibility
             searchLoadingBar.alpha = 0f
         }
 
@@ -442,7 +437,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         }
 
         val settingsManager = context?.let { PreferenceManager.getDefaultSharedPreferences(it) }
-        val isAdvancedSearch = settingsManager?.getBoolean("advanced_search", true) ?: true
+        val groupDuplicates = settingsManager?.getBoolean("advanced_search", true) ?: true
         val isSearchSuggestionsEnabled = settingsManager?.getBoolean("search_suggestions_enabled", true) ?: true
 
         selectedSearchTypes = DataStoreHelper.searchPreferenceTags.toMutableList()
@@ -467,7 +462,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             val history = if (binding.searchSuggestionsRecycler.isVisible) R.id.search_suggestions_recycler else R.id.search_history_recycler
             val result = when {
                 binding.searchMasterRecycler.isVisible && (binding.searchMasterRecycler.adapter?.itemCount ?: 0) > 0 -> R.id.search_master_recycler
-                binding.searchAutofitResults.isVisible && (binding.searchAutofitResults.adapter?.itemCount ?: 0) > 0 -> R.id.search_autofit_results
                 else -> View.NO_ID
             }
             val down = if ((binding.searchHistoryRecycler.adapter?.itemCount ?: 0) > 1 || binding.searchSuggestionsRecycler.isVisible) history else result
@@ -483,7 +477,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             binding.searchSuggestionsRecycler.nextFocusRightId = result
             binding.searchHistoryRecycler.setLinearListLayout(isHorizontal = false, nextRight = result, nextUp = R.id.main_search)
             binding.searchMasterRecycler.nextFocusLeftId = history
-            binding.searchAutofitResults.nextFocusLeftId = history
         }
         updateResultsFocus()
 
@@ -519,8 +512,8 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     searchHistoryRecycler.isVisible = isTv || showHistory
                     nextSearchStatus.isVisible = isTv && showHistory
                     if (showHistory) nextSearchStatus.setText(R.string.next_search_idle)
-                    searchMasterRecycler.isVisible = !showHistory && isAdvancedSearch
-                    searchAutofitResults.isVisible = !showHistory && !isAdvancedSearch
+                    searchMasterRecycler.isVisible = !showHistory
+                    searchAutofitResults.isVisible = false
                     // The observer reveals suggestions once fresh results arrive.
                     // Do not direct the remote into an empty or stale overlay.
                     searchSuggestionsRecycler.isVisible = false
@@ -541,7 +534,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 is Resource.Success -> {
                     it.value.let { data ->
                         val list = data.list
-                        (binding.searchAutofitResults.adapter as? SearchAdapter)?.submitList(list) { updateResultsFocus() }
                         binding.nextSearchStatus.apply {
                             isVisible = submittedQuery != null && list.isEmpty() || isTv && binding.mainSearch.query.isBlank()
                             setText(if (submittedQuery == null) R.string.next_search_idle else if (searchScope == SearchScope.CURRENT && getApiFromNameNull(homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage) == null) R.string.next_search_no_source else R.string.next_search_empty)
@@ -568,68 +560,78 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             }
         }
 
-        val listLock = ReentrantLock()
-        observe(searchViewModel.currentSearch) { list ->
-            try {
-                // https://stackoverflow.com/questions/6866238/concurrent-modification-exception-adding-to-an-arraylist
-                listLock.lock()
-
-                val pinnedOrder = DataStoreHelper.pinnedProviders.reversedArray()
-
-                val sortedList = list.toList().sortedWith(compareBy { (providerName, _) ->
-                    val index = pinnedOrder.indexOf(providerName)
-                    if (index == -1) Int.MAX_VALUE else index
-                })
-
-                (binding.searchMasterRecycler.adapter as? ParentItemAdapter)?.apply {
-                    val newItems = sortedList.filter { it.second.list.isNotEmpty() }.map { (providerName, providerData) ->
-                        val dataList = providerData.list
-                        val dataListFiltered =
-                            context?.filterSearchResultByFilmQuality(dataList) ?: dataList
-
-                        val homePageList = HomePageList(
-                            providerName,
-                            dataListFiltered
-                        )
-
-                        HomeViewModel.ExpandableHomepageList(
-                            homePageList,
-                            providerData.currentPage,
-                            providerData.hasNext
-                        )
-                    }
-
-                    submitList(newItems) { updateResultsFocus() }
-                    if (newItems.isNotEmpty()) binding.nextSearchStatus.isVisible = false
-                }
-            } catch (e: Exception) {
-                logError(e)
-            } finally {
-                listLock.unlock()
+        val manager = SearchGridLayoutManager(binding.searchMasterRecycler, isTv)
+        manager.leftTarget = {
+            val pane = if (binding.searchSuggestionsRecycler.isVisible) binding.searchSuggestionsRecycler else binding.searchHistoryRecycler
+            // Prefer a real focusable history row; otherwise use the source/filter controls.
+            val focusables = arrayListOf<View>()
+            if (pane.isShown) pane.addFocusables(focusables, View.FOCUS_LEFT)
+            focusables.firstOrNull { it.isShown && it.isFocusable && it !== pane } ?: binding.searchFilter
+        }
+        val masterAdapter = SearchGridAdapter(binding.searchMasterRecycler, { group, callback ->
+            if (callback.action == SEARCH_ACTION_LOAD && group.items.size > 1) {
+                activity?.navigate(if (isTv) R.id.global_to_navigation_results_tv else R.id.global_to_navigation_results_phone,
+                    ResultFragment.groupedInstance(group))
+            } else SearchHelper.handleSearchClickCallback(callback)
+        }, { provider ->
+            val adapter = binding.searchMasterRecycler.adapter as? SearchGridAdapter
+            adapter?.setLoading(provider, true)
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val page = withContext(Dispatchers.IO) { searchViewModel.expandAndReturn(provider) }
+                    if (page == null) showToast(R.string.next_search_more_failed)
+                } finally { adapter?.setLoading(provider, false) }
             }
+        })
+        manager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int = if (masterAdapter.fullSpan(position)) manager.spanCount else 1
+        }
+        binding.searchMasterRecycler.apply {
+            layoutManager = manager
+            adapter = masterAdapter
+            itemAnimator = null // avoid focus loss/flicker when a provider joins an existing group
+            fun fitGrid() {
+                val available = width - paddingLeft - paddingRight
+                if (available <= 0) return
+                val minCell = ((if (isTv) 116 else 108) * resources.displayMetrics.density + 0.5f).toInt()
+                val count = SearchGroups.columns(available, minCell)
+                if (manager.spanCount != count) manager.spanCount = count
+                masterAdapter.fit(available / count, count)
+            }
+            addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft) post { fitGrid() }
+            }
+            doOnLayout { fitGrid() }
         }
 
-
-        /*main_search.setOnQueryTextFocusChangeListener { _, b ->
-            if (b) {
-                // https://stackoverflow.com/questions/12022715/unable-to-show-keyboard-automatically-in-the-searchview
-                showInputMethod(view.findFocus())
+        observe(searchViewModel.currentSearch) { list ->
+            val pinned = DataStoreHelper.pinnedProviders.reversedArray()
+            val providers = list.entries.sortedWith(compareBy({ entry -> pinned.indexOf(entry.key).let { if (it < 0) Int.MAX_VALUE else it } }, { it.key }))
+            val filtered = providers.map { (name, data) ->
+                Triple(name, context?.filterSearchResultByFilmQuality(data.list) ?: data.list, data.hasNext)
             }
-        }*/
-        //main_search.onActionViewExpanded()*/
-
-        val masterAdapter =
-            ParentItemAdapter(id = "masterAdapter".hashCode(), { callback ->
-                SearchHelper.handleSearchClickCallback(callback)
-            }, { item ->
-                bottomSheetDialog = activity?.loadHomepageList(item, dismissCallback = {
-                    bottomSheetDialog = null
-                }, expandCallback = { name -> searchViewModel.expandAndReturn(name) })
-            }, expandCallback = { name ->
-                ioSafe {
-                    searchViewModel.expandAndReturn(name)
+            val rows = buildList<SearchGridRow> {
+                if (groupDuplicates) {
+                    if (filtered.size == 1 && filtered.first().second.isNotEmpty()) add(SearchGridRow.Header(filtered.first().first))
+                    // Interleave ranked provider results before grouping, so one provider cannot drown out the others.
+                    val items = buildList<SearchResponse> {
+                        val longest = filtered.maxOfOrNull { it.second.size } ?: 0
+                        for (i in 0 until longest) filtered.forEach { (_, titles, _) -> titles.getOrNull(i)?.let(::add) }
+                    }
+                    SearchGroups.build(items).forEach { add(SearchGridRow.Title(it)) }
+                    filtered.filter { it.third }.forEach { add(SearchGridRow.More(it.first)) }
+                } else {
+                    for ((provider, titles, more) in filtered) {
+                        if (titles.isEmpty() && !more) continue
+                        add(SearchGridRow.Header(provider))
+                        SearchGroups.build(titles, merge = false).forEach { add(SearchGridRow.Title(it)) }
+                        if (more) add(SearchGridRow.More(provider))
+                    }
                 }
-            }, leftBoundary = if (isTv) R.id.search_history_recycler else FOCUS_SELF)
+            }
+            masterAdapter.submitList(rows) { updateResultsFocus() }
+            if (rows.isNotEmpty()) binding.nextSearchStatus.isVisible = false
+        }
 
         val historyAdapter = SearchHistoryAdaptor { click ->
             val searchItem = click.item
@@ -716,12 +718,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             searchSuggestionsRecycler.adapter = suggestionAdapter
             searchSuggestionsRecycler.layoutManager = LinearLayoutManager(context)
 
-            searchMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
-            searchMasterRecycler.adapter = masterAdapter
-            //searchMasterRecycler.setLinearListLayout(isHorizontal = false, nextRight = FOCUS_SELF)
-
-            searchMasterRecycler.layoutManager = GridLayoutManager(context, 1)
-
             // Automatically search the specified query, this allows the app search to launch from intent
             var sq =
                 arguments?.getString(SEARCH_QUERY) ?: savedInstanceState?.getString(SEARCH_QUERY)
@@ -772,6 +768,13 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             }
         }
 
+        if (binding.mainSearch.query.isBlank() && MainActivity.nextSearchQuery.isNullOrBlank() && arguments?.getString(SEARCH_QUERY).isNullOrBlank()) {
+            searchViewModel.lastQuery?.takeIf { it.isNotBlank() }?.let { query ->
+                submittedQuery = query
+                binding.mainSearch.setQuery(query, false)
+                searchViewModel.clearSuggestions()
+            }
+        }
         searchViewModel.updateHistory()
         if (isTv) {
             binding.mainSearch.findViewById<View>(androidx.appcompat.R.id.search_src_text)?.requestFocus()

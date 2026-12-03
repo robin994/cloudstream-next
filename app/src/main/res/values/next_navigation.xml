@@ -64,4 +64,14 @@
     <string name="next_tracking_import">Install extension from file</string>
     <string name="next_tracking_import_warning">Install only .cs3 extensions you trust. Extensions run code inside the application.</string>
     <string name="next_tracking_import_success">Extension loaded. Open Tracking services to configure it.</string>
+    <string name="next_search_group_duplicates">Group duplicate results</string>
+    <string name="next_search_group_duplicates_desc">One card for matching titles across sources. Disable to see separate source sections.</string>
+    <string name="next_search_more">More results · %1$s</string>
+    <string name="next_search_more_loading">Loading · %1$s</string>
+    <string name="next_search_more_failed">Could not load more results. Try again.</string>
+    <string name="next_play_source">Choose playback source</string>
+    <string name="next_play_source_current">%1$s (current)</string>
+    <string name="next_play_source_mismatch">The chosen source could not match this title or episode. Check the title and select the episode manually.</string>
+    <string name="next_play_source_missing">This source is no longer available.</string>
+    <plurals name="next_search_source_count"><item quantity="one">%d source</item><item quantity="other">%d sources</item></plurals>
 </resources>

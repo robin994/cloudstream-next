@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 
 data class ExpandableSearchList(
@@ -54,15 +55,17 @@ class SearchViewModel : ViewModel() {
     private var repos = apis.withLock { apis.map { APIRepository(it) } }
 
     fun clearSearch() {
-        currentSearchIndex++
         onGoingSearch?.cancel()
-        lastQuery = null
-        _searchResponse.postValue(Resource.Success(ExpandableSearchList(emptyList(), 0, false)))
-        _currentSearch.postValue(emptyMap())
-        expandableSearches.clear()
+        synchronized(searchStateLock) {
+            currentSearchIndex++
+            lastQuery = null
+            expandableSearches.clear()
+            _searchResponse.postValue(Resource.Success(ExpandableSearchList(emptyList(), 0, false)))
+            _currentSearch.postValue(emptyMap())
+        }
     }
 
-    var lastQuery: String? = null
+    @Volatile var lastQuery: String? = null
     var searchScope = SearchScope.ALL
 
     /** Save which providers can searched again and which search result page they are on.
@@ -70,7 +73,12 @@ class SearchViewModel : ViewModel() {
      * @see [HomeViewModel.expandable] */
     private val expandableSearches: MutableMap<String, ExpandableSearchList> = mutableMapOf()
 
-    private var currentSearchIndex = 0
+    private val searchStateLock = Any()
+    @Volatile private var currentSearchIndex = 0
+
+    // LiveData must receive immutable snapshots; provider queries complete on different IO threads.
+    private fun snapshotSearches() = expandableSearches.mapValues { (_, data) -> data.copy(list = data.list.toList()) }
+
     private var onGoingSearch: Job? = null
 
     fun reloadRepos() {
@@ -85,10 +93,17 @@ class SearchViewModel : ViewModel() {
         browseFilter: BrowseFilter = BrowseFilter(),
         strictProviders: Boolean = false,
     ) {
-        currentSearchIndex++
         onGoingSearch?.cancel()
-        activeBrowseFilter = browseFilter
-        onGoingSearch = search(query, providersActive, ignoreSettings, isQuickSearch, browseFilter, strictProviders)
+        val index = synchronized(searchStateLock) {
+            currentSearchIndex++
+            lastQuery = query
+            activeBrowseFilter = browseFilter
+            expandableSearches.clear()
+            _currentSearch.postValue(emptyMap())
+            _searchResponse.postValue(Resource.Loading())
+            currentSearchIndex
+        }
+        onGoingSearch = search(query, providersActive, ignoreSettings, isQuickSearch, browseFilter, strictProviders, index)
     }
 
     fun updateHistory() = ioSafe {
@@ -127,64 +142,45 @@ class SearchViewModel : ViewModel() {
         _searchSuggestions.postValue(emptyList())
     }
 
-    private val lock: MutableSet<String> = mutableSetOf()
+    private val lock = ConcurrentHashMap.newKeySet<Pair<Int, String>>()
     @Volatile private var activeBrowseFilter = BrowseFilter()
 
-    // ExpandableHomepageList because the home adapter is reused in the search fragment
+    // Pagination always belongs to a particular submitted query and provider.
     suspend fun expandAndReturn(name: String): HomeViewModel.ExpandableHomepageList? {
-        if (lock.contains(name)) return null
-        val query = lastQuery ?: return null
-        val filter = activeBrowseFilter
-        val index = currentSearchIndex
-        val repo = repos.find { it.name == name } ?: return null
-
-        lock += name
-
-        expandableSearches[name]?.let { current ->
-            debugAssert({ !current.hasNext }) {
-                "Expand called when not needed"
-            }
-
-            val nextPage = current.currentPage + 1
-            val next = repo.search(query, nextPage)
-            if (index != currentSearchIndex) { lock -= name; return null }
-            if (next is Resource.Success) {
-                val nextValue = next.value
-                expandableSearches[name]?.apply {
-                    this.hasNext = nextValue.hasNext
-                    this.currentPage = nextPage
-
-                    debugWarning({ nextValue.items.any { outer -> this.list.any { it.url == outer.url } } }) {
-                        "Expanded search contained an item that was previously already in the list.\nQuery = $query, ${nextValue.items} = ${this.list}"
-                    }
-
-                    // just to be sure we are not adding the same shit for some reason
-                    // Avoids weird behavior in the recyclerview by recreating the list
-                    this.list = (this.list + filter.apply(nextValue.items)).distinctBy { it.url }
-                } ?: debugWarning {
-                    "Expanded an item not in search load named $name, current list is ${expandableSearches.keys}"
-                }
-            } else {
-                current.hasNext = false
-            }
-
-            _searchResponse.postValue(Resource.Success(bundleSearch(expandableSearches)))
-            _currentSearch.postValue(expandableSearches)
+        val index: Int
+        val query: String
+        val page: Int
+        val filter: BrowseFilter
+        synchronized(searchStateLock) {
+            index = currentSearchIndex
+            query = lastQuery ?: return null
+            val current = expandableSearches[name] ?: return null
+            if (!current.hasNext) return null
+            page = current.currentPage + 1
+            filter = activeBrowseFilter
         }
-
-        lock -= name
-
-        val item = expandableSearches[name] ?: return null
-        return HomeViewModel.ExpandableHomepageList(
-            HomePageList(name, item.list),
-            item.currentPage,
-            item.hasNext
-        )
+        val repo = repos.find { it.name == name } ?: return null
+        val key = index to name
+        if (!lock.add(key)) return null
+        try {
+            val next = repo.search(query, page)
+            if (next !is Resource.Success) return null // retain the retryable pagination row
+            synchronized(searchStateLock) {
+                if (index != currentSearchIndex) return null
+                val current = expandableSearches[name] ?: return null
+                val value = next.value
+                val items = (current.list + filter.apply(value.items)).distinctBy { it.url }
+                expandableSearches[name] = ExpandableSearchList(items, page, value.hasNext)
+                _currentSearch.postValue(snapshotSearches())
+                _searchResponse.postValue(Resource.Success(bundleSearch(expandableSearches)))
+                return HomeViewModel.ExpandableHomepageList(HomePageList(name, items), page, value.hasNext)
+            }
+        } finally { lock.remove(key) }
     }
 
     private fun bundleSearch(lists: MutableMap<String, ExpandableSearchList>): ExpandableSearchList {
         if (lists.size == 1) {
-            return lists.values.first()
+            return lists.values.first().let { it.copy(list = it.list.toList()) }
         }
 
         val list = ArrayList<SearchResponse>()
@@ -215,9 +211,9 @@ class SearchViewModel : ViewModel() {
         isQuickSearch: Boolean = false,
         browseFilter: BrowseFilter = BrowseFilter(),
         strictProviders: Boolean = false,
+        currentIndex: Int,
     ) =
         viewModelScope.launchSafe {
-            val currentIndex = currentSearchIndex
             if (query.length <= 1) {
                 clearSearch()
                 return@launchSafe
@@ -238,33 +234,25 @@ class SearchViewModel : ViewModel() {
                 updateHistory()
             }
 
-            _searchResponse.postValue(Resource.Loading())
-            _currentSearch.postValue(emptyMap())
-            expandableSearches.clear()
-
-            lastQuery = query
-
             withContext(Dispatchers.IO) { // This interrupts UI otherwise
                 repos.filter { a ->
                     (ignoreSettings || ((!strictProviders && providersActive.isEmpty()) || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
                 }.amap { a -> // Parallel
                     val search = if (isQuickSearch) a.quickSearch(query) else a.search(query, 1)
-                    if (currentSearchIndex != currentIndex) return@amap
-                    if (search is Resource.Success) {
-                        val searchValue = search.value
-                        expandableSearches[a.name] =
-                            ExpandableSearchList(browseFilter.apply(searchValue.items), 1, searchValue.hasNext)
+                    synchronized(searchStateLock) {
+                        if (currentSearchIndex != currentIndex) return@amap
+                        if (search is Resource.Success) {
+                            val searchValue = search.value
+                            expandableSearches[a.name] = ExpandableSearchList(browseFilter.apply(searchValue.items), 1, searchValue.hasNext)
+                        }
+                        _currentSearch.postValue(snapshotSearches())
                     }
-
-                    _currentSearch.postValue(expandableSearches)
                 }
-
-                if (currentSearchIndex != currentIndex) return@withContext // this should prevent rewrite of existing data bug
-
-                _currentSearch.postValue(expandableSearches)
-                val list = bundleSearch(expandableSearches)
-
-                _searchResponse.postValue(Resource.Success(list))
+                synchronized(searchStateLock) {
+                    if (currentSearchIndex != currentIndex) return@withContext
+                    _currentSearch.postValue(snapshotSearches())
+                    _searchResponse.postValue(Resource.Success(bundleSearch(expandableSearches)))
+                }
             }
         }
 }

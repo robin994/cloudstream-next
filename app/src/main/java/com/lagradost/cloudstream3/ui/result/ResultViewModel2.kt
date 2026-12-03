@@ -24,6 +24,9 @@ import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.CommonActivity.getCastSession
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.DubStatus
+import com.lagradost.cloudstream3.ui.search.SearchIdentity
+import com.lagradost.cloudstream3.ui.search.SearchSourceRef
+import com.lagradost.cloudstream3.ui.settings.Globals
 import com.lagradost.cloudstream3.EpisodeResponse
 import com.lagradost.cloudstream3.IDownloadableMinimum
 import com.lagradost.cloudstream3.LiveStreamLoadResponse
@@ -162,7 +165,25 @@ data class AutoResume(
     val episode: Int?,
     val id: Int?,
     val startAction: Int,
+    val sourcePlayback: SourcePlaybackRequest? = null,
 )
+
+/** A cross-provider play request uses episode coordinates, not provider-local IDs. */
+data class SourcePlaybackRequest(
+    val title: String,
+    val type: TvType,
+    val year: Int?,
+    val season: Int?,
+    val episode: Int,
+    val audio: DubStatus?,
+    val action: Int,
+) {
+    fun matchesTitle(name: String, actualType: TvType?, actualYear: Int?) =
+        SearchIdentity.sameTitle(title, name, type, actualType, year, actualYear)
+
+    fun matchesEpisode(actualSeason: Int?, actualEpisode: Int, actualAudio: DubStatus): Boolean =
+        season == actualSeason && episode == actualEpisode && (audio == null || audio == actualAudio)
+}
 
 data class ResultData(
     val url: String,
@@ -455,6 +476,7 @@ data class ExtractedTrailerData(
 
 class ResultViewModel2 : ViewModel() {
     private var currentResponse: LoadResponse? = null
+    var searchSources: List<SearchSourceRef> = emptyList()
     var EPISODE_RANGE_SIZE: Int = 20
     fun clear() {
         currentResponse = null
@@ -1357,7 +1379,33 @@ class ResultViewModel2 : ViewModel() {
     }
 
 
-    private suspend fun handleEpisodeClickEvent(click: EpisodeClickEvent) {
+    private suspend fun handleEpisodeClickEvent(click: EpisodeClickEvent, sourceChosen: Boolean = false) {
+        // The metadata page stays the original page. A playback action first chooses an extension,
+        // then the selected extension resolves its own episode and links using the existing player.
+        if (!sourceChosen && click.action in setOf(ACTION_CLICK_DEFAULT, ACTION_PLAY_EPISODE_IN_PLAYER, ACTION_CHROME_CAST_EPISODE, ACTION_CHROME_CAST_MIRROR)) {
+            val response = currentResponse
+            val current = currentRepo?.name ?: response?.apiName
+            val sources = searchSources.filter { APIHolder.getApiFromNameNull(it.apiName) != null }.distinctBy { it.apiName }
+            if (response != null && sources.size > 1 && sources.any { it.apiName == current } && click.data.parentId == currentId) {
+                val actualAudio = currentEpisodes.entries.firstOrNull { (_, episodes) -> episodes.any { it.id == click.data.id } }?.key?.dubStatus
+                val request = SourcePlaybackRequest(response.name, click.data.tvType, response.year, click.data.season, click.data.episode, actualAudio, click.action)
+                val ctx = activity ?: return
+                postPopup(txt(R.string.next_play_source), sources.map { source ->
+                    txt(if (source.apiName == current) ctx.getString(R.string.next_play_source_current, source.apiName) else source.apiName)
+                }) { choice ->
+                    val selected = choice?.let(sources::getOrNull) ?: return@postPopup
+                    if (APIHolder.getApiFromNameNull(selected.apiName) == null) {
+                        showToast(R.string.next_play_source_missing, Toast.LENGTH_SHORT)
+                    } else if (selected.apiName == current) {
+                        handleEpisodeClickEvent(click, sourceChosen = true)
+                    } else {
+                        val destination = if (Globals.isLayout(Globals.TV or Globals.EMULATOR)) R.id.global_to_navigation_results_tv else R.id.global_to_navigation_results_phone
+                        ctx.navigate(destination, ResultFragment.sourcePlaybackInstance(selected, searchSources, request))
+                    }
+                }
+                return
+            }
+        }
         when (click.action) {
             ACTION_SHOW_OPTIONS -> {
                 val options = mutableListOf<Pair<UiText, Int>>()
@@ -1421,12 +1469,12 @@ class ResultViewModel2 : ViewModel() {
                 activity?.let { ctx ->
                     if (ctx.isConnectedToChromecast()) {
                         handleEpisodeClickEvent(
-                            click.copy(action = ACTION_CHROME_CAST_EPISODE)
+                            click.copy(action = ACTION_CHROME_CAST_EPISODE), sourceChosen = true
                         )
                     } else {
                         val action = getPlayerAction(ctx)
                         handleEpisodeClickEvent(
-                            click.copy(action = action)
+                            click.copy(action = action), sourceChosen = true
                         )
                     }
                 }
@@ -2516,6 +2564,22 @@ class ResultViewModel2 : ViewModel() {
             if (autostart == null || activity == null) return@launchSafe
 
             when (autostart.startAction) {
+                START_ACTION_SOURCE_PLAYBACK -> {
+                    val request = autostart.sourcePlayback ?: return@launchSafe
+                    val response = currentResponse ?: return@launchSafe
+                    val matches = if (request.matchesTitle(response.name, response.type, response.year))
+                        currentEpisodes.entries.flatMap { (index, episodes) ->
+                            episodes.filter { request.matchesEpisode(it.season, it.episode, index.dubStatus) }
+                        }.distinctBy { it.id } else emptyList()
+                    val episode = matches.singleOrNull()
+                    if (episode == null) {
+                        // Stay on the chosen provider's real detail page. Never auto-play another
+                        // season, a differently named title, or another dub when mapping is uncertain.
+                        showToast(R.string.next_play_source_mismatch, Toast.LENGTH_LONG)
+                    } else {
+                        handleEpisodeClickEvent(EpisodeClickEvent(request.action, episode), sourceChosen = true)
+                    }
+                }
                 START_ACTION_RESUME_LATEST -> {
                     currentEpisodes[currentIndex]?.let { currentRange ->
                         for (ep in currentRange) {
@@ -2536,8 +2600,8 @@ class ResultViewModel2 : ViewModel() {
                     val episode =
                         autostart.id?.let { id -> all.firstOrNull { it.id == id } }
                             ?: autostart.episode?.let { ep ->
-                                currentEpisodes[currentIndex]?.firstOrNull { it.episode == ep && it.season == autostart.episode }
-                                    ?: all.firstOrNull { it.episode == ep && it.season == autostart.episode }
+                                currentEpisodes[currentIndex]?.firstOrNull { it.episode == ep && it.season == autostart.season }
+                                    ?: all.firstOrNull { it.episode == ep && it.season == autostart.season }
                             }
                             ?: return@launchSafe
                     handleAction(

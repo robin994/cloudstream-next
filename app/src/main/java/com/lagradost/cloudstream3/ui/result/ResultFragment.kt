@@ -14,6 +14,8 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SeasonData
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.ui.result.EpisodeAdapter.Companion.getPlayerAction
+import com.lagradost.cloudstream3.ui.search.SearchGroup
+import com.lagradost.cloudstream3.ui.search.SearchSourceRef
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiDubstatusSettings
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getVideoWatchState
@@ -26,6 +28,7 @@ import kotlinx.serialization.Serializable
 
 const val START_ACTION_RESUME_LATEST = 1
 const val START_ACTION_LOAD_EP = 2
+const val START_ACTION_SOURCE_PLAYBACK = 3
 
 /**
  * Future proofed way to mark episodes as watched
@@ -143,6 +146,61 @@ object ResultFragment {
     private const val START_ACTION_BUNDLE = "startAction"
     private const val START_VALUE_BUNDLE = "startValue"
     private const val RESTART_BUNDLE = "restart"
+
+    private const val SOURCES_BUNDLE = "next_search_sources"
+    private const val PLAYBACK_BUNDLE = "next_source_playback"
+
+    fun groupedInstance(group: SearchGroup): Bundle = newInstance(group.primary).apply {
+        putSources(group.sources)
+    }
+
+    private fun Bundle.putSources(sources: List<SearchSourceRef>) {
+        putParcelableArrayList(SOURCES_BUNDLE, ArrayList(sources.map { source ->
+            Bundle().apply {
+                putString("api", source.apiName)
+                putString("url", source.url)
+                putString("title", source.title)
+                source.year?.let { putInt("year", it) }
+            }
+        }))
+    }
+
+    @Suppress("DEPRECATION")
+    fun Fragment.searchSources(): List<SearchSourceRef> = arguments?.getParcelableArrayList<Bundle>(SOURCES_BUNDLE)
+        ?.mapNotNull { source ->
+            SearchSourceRef(source.getString("api") ?: return@mapNotNull null,
+                source.getString("url") ?: return@mapNotNull null,
+                source.getString("title") ?: return@mapNotNull null,
+                source.getInt("year").takeIf { source.containsKey("year") })
+        }.orEmpty()
+
+    fun sourcePlaybackInstance(source: SearchSourceRef, sources: List<SearchSourceRef>, request: SourcePlaybackRequest): Bundle =
+        newInstance(source.url, source.apiName, source.title, START_ACTION_SOURCE_PLAYBACK).apply {
+            putSources(sources)
+            putBundle(PLAYBACK_BUNDLE, Bundle().apply {
+                putString("name", request.title)
+                putString("type", request.type.name)
+                request.year?.let { putInt("year", it) }
+                request.season?.let { putInt("season", it) }
+                putInt("episode", request.episode)
+                request.audio?.let { putString("audio", it.name) }
+                putInt("action", request.action)
+            })
+        }
+
+    private fun Bundle.sourcePlayback(): SourcePlaybackRequest? = getBundle(PLAYBACK_BUNDLE)?.let { data ->
+        runCatching {
+            SourcePlaybackRequest(
+                title = requireNotNull(data.getString("name")),
+                type = TvType.valueOf(requireNotNull(data.getString("type"))),
+                year = data.getInt("year").takeIf { data.containsKey("year") },
+                season = data.getInt("season").takeIf { data.containsKey("season") },
+                episode = data.getInt("episode"),
+                audio = data.getString("audio")?.let(DubStatus::valueOf),
+                action = data.getInt("action"),
+            )
+        }.getOrNull()
+    }
 
     fun newInstance(
         card: SearchResponse, startAction: Int = 0, startValue: Int? = null
@@ -299,9 +357,11 @@ object ResultFragment {
         }
 
         val start = startAction?.let { action ->
-            val startValue = arguments?.getInt(START_VALUE_BUNDLE)
-            val resumeEpisode = arguments?.getInt(EPISODE_BUNDLE)
-            val resumeSeason = arguments?.getInt(SEASON_BUNDLE)
+            val startValue = arguments?.takeIf { it.containsKey(START_VALUE_BUNDLE) }?.getInt(START_VALUE_BUNDLE)
+            val resumeEpisode = arguments?.takeIf { it.containsKey(EPISODE_BUNDLE) }?.getInt(EPISODE_BUNDLE)
+            val resumeSeason = arguments?.takeIf { it.containsKey(SEASON_BUNDLE) }?.getInt(SEASON_BUNDLE)
+            val sourcePlayback = arguments?.sourcePlayback()
+            arguments?.remove(PLAYBACK_BUNDLE)
 
             arguments?.remove(START_VALUE_BUNDLE)
             arguments?.remove(START_ACTION_BUNDLE)
@@ -309,7 +369,8 @@ object ResultFragment {
                 startAction = action,
                 id = startValue,
                 episode = resumeEpisode,
-                season = resumeSeason
+                season = resumeSeason,
+                sourcePlayback = sourcePlayback
             )
         }
         return StoredData(url, apiName, name, showFillers, dubStatus, start, playerAction, restart)

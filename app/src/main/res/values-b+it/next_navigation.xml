@@ -42,4 +42,14 @@
     <string name="next_tracking_import">Installa estensione da file</string>
     <string name="next_tracking_import_warning">Installa soltanto estensioni .cs3 di cui ti fidi. Le estensioni eseguono codice dentro la applicazione.</string>
     <string name="next_tracking_import_success">Estensione caricata. Apri Servizi di tracking per configurarla.</string>
+    <string name="next_search_group_duplicates">Raggruppa risultati duplicati</string>
+    <string name="next_search_group_duplicates_desc">Una scheda per i titoli corrispondenti tra sorgenti. Disattiva per vedere sezioni separate.</string>
+    <string name="next_search_more">Altri risultati · %1$s</string>
+    <string name="next_search_more_loading">Caricamento · %1$s</string>
+    <string name="next_search_more_failed">Impossibile caricare altri risultati. Riprova.</string>
+    <string name="next_play_source">Scegli la sorgente di riproduzione</string>
+    <string name="next_play_source_current">%1$s (corrente)</string>
+    <string name="next_play_source_mismatch">La sorgente scelta non corrisponde con certezza al titolo o episodio. Verifica il titolo e seleziona manualmente.</string>
+    <string name="next_play_source_missing">Questa sorgente non è più disponibile.</string>
+    <plurals name="next_search_source_count"><item quantity="one">%d sorgente</item><item quantity="other">%d sorgenti</item></plurals>
 </resources>
