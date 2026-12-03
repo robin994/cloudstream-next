@@ -28,6 +28,13 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.annotation.IdRes
 import androidx.annotation.MainThread
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.lifecycleScope
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import com.lagradost.cloudstream3.tracking.TrackingUi
+import com.lagradost.cloudstream3.tracking.TrackingRegistry
 import androidx.appcompat.app.AppCompatActivity
 import androidx.cardview.widget.CardView
 import androidx.core.content.edit
@@ -64,6 +71,7 @@ import com.google.common.collect.Comparators.min
 import com.jaredrummler.android.colorpicker.ColorPickerDialogListener
 import com.lagradost.cloudstream3.APIHolder.allProviders
 import com.lagradost.cloudstream3.APIHolder.apis
+import com.lagradost.cloudstream3.APIHolder.getApiFromNameNull
 import com.lagradost.cloudstream3.APIHolder.initAll
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKey
@@ -201,6 +209,15 @@ import kotlin.reflect.full.createInstance
 import kotlin.system.exitProcess
 
 class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCallback {
+    private val nextExtensionPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { PluginManager.importExtension(this@MainActivity, uri) }
+            if (!isFinishing && !isDestroyed) AlertDialog.Builder(this@MainActivity)
+                .setTitle(R.string.next_tracking_import)
+                .setMessage(if (loaded) R.string.next_tracking_import_success else R.string.next_tracking_error)
+                .setPositiveButton(android.R.string.ok, null).show()
+        }
+    }
     companion object {
         var activityResultLauncher: ActivityResultLauncher<Intent>? = null
 
@@ -1806,6 +1823,17 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         // remain hidden solely for compatibility with upstream navigation/deep links.
         binding?.nextTopBar?.apply {
             val home = ViewModelProvider(this@MainActivity)[HomeViewModel::class.java]
+            val tracking = TrackingUi(this@MainActivity, { nextExtensionPicker.launch(arrayOf("*/*")) }) { title ->
+                nextSearchQuery = title.title
+                navController.navigate(R.id.navigation_search, SearchFragment.newInstance(title.title))
+            }
+            onRecommendations = { tracking.recommendations() }
+            lifecycleScope.launch {
+                TrackingRegistry.providers.revision.collect {
+                    setRecommendationsAvailable(TrackingRegistry.active(DataStoreHelper.currentAccount) != null)
+                }
+            }
+            observe(home.currentAccount) { setRecommendationsAvailable(TrackingRegistry.active(DataStoreHelper.currentAccount) != null) }
             onNavigate = { destination ->
                 binding?.navView?.menu?.findItem(destination)?.let { item ->
                     onNavDestinationSelected(item, navController)
@@ -1829,13 +1857,17 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                         val action = host?.findViewById<View>(id)
                         if (action?.isVisible == true) menu.add(0, id, 0, label)
                     }
-                    setOnMenuItemClickListener { item -> host?.findViewById<View>(item.itemId)?.performClick() == true }
+                    menu.add(0, R.id.next_tracking_settings, 0, R.string.next_tracking_services)
+                    setOnMenuItemClickListener { item ->
+                        if (item.itemId == R.id.next_tracking_settings) { tracking.manage(); true }
+                        else host?.findViewById<View>(item.itemId)?.performClick() == true
+                    }
                     if (menu.size() > 0) show()
                 }
             }
             onProfile = { showAccountSelectLinear() }
             onFilter = { filter -> home.setBrowseFilter(filter) }
-            observe(home.apiName) { setSourceName(this@MainActivity.getDisplayName(it)) }
+            observe(home.apiName) { setSource(this@MainActivity.getDisplayName(it), getApiFromNameNull(it)?.supportedTypes.orEmpty()) }
             observe(home.browseFilter) { setFilter(it) }
             observe(home.page) { result ->
                 setHomeEmpty(result is Resource.Success && result.value.values.all { it.list.list.isEmpty() })

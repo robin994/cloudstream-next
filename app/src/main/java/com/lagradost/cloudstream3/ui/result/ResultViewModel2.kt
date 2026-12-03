@@ -2158,6 +2158,7 @@ class ResultViewModel2 : ViewModel() {
     ) {
         currentId = mainId
         currentResponse = loadResponse
+        runCatching { com.lagradost.cloudstream3.tracking.TrackingJournal.remember(DataStoreHelper.currentAccount, mainId, loadResponse) }
         postPage(loadResponse, apiRepository)
         postSubscription(loadResponse)
         postFavorites(loadResponse)

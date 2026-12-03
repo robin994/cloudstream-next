@@ -710,7 +710,12 @@ object DataStoreHelper {
      * If nextEpisode is not specified it will not be able to set the next episode as resumable if progress > NEXT_WATCH_EPISODE_PERCENTAGE
      */
     fun setViewPosAndResume(id: Int?, position: Long, duration: Long, currentEpisode: Any?, nextEpisode: Any?) {
+        val previous = getViewPos(id)
         setViewPos(id, position, duration)
+        if (duration >= 30_000 && position * 100L / duration >= NEXT_WATCH_EPISODE_PERCENTAGE) {
+            val crossed = previous == null || previous.duration <= 0 || previous.position * 100L / previous.duration < NEXT_WATCH_EPISODE_PERCENTAGE
+            runCatching { com.lagradost.cloudstream3.tracking.TrackingJournal.completed(currentAccount, currentEpisode, crossed) }
+        }
         if (id != null) {
             when (val meta = currentEpisode) {
                 is ResultEpisode -> {

@@ -38,6 +38,7 @@ open class ParentItemAdapter(
     private val clickCallback: (SearchClickCallback) -> Unit,
     private val moreInfoClickCallback: (HomeViewModel.ExpandableHomepageList) -> Unit,
     private val expandCallback: ((String) -> Unit)? = null,
+    private val leftBoundary: Int = FOCUS_SELF,
 ) : BaseAdapter<HomeViewModel.ExpandableHomepageList, Bundle>(
     id,
     diffCallback = BaseDiffCallback(
@@ -90,7 +91,7 @@ open class ParentItemAdapter(
         item: HomeViewModel.ExpandableHomepageList,
         position: Int
     ) {
-        val startFocus = FOCUS_SELF
+        val startFocus = leftBoundary
         val endFocus = FOCUS_SELF
         val binding = holder.view
         if (binding !is HomepageParentBinding) return

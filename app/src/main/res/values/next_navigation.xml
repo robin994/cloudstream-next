@@ -14,13 +14,16 @@
     <item type="id" name="next_filter_series" />
     <item type="id" name="next_filter_anime" />
     <item type="id" name="next_filter_live" />
+    <item type="id" name="next_filter_cartoons" />
+    <item type="id" name="next_filter_documentaries" />
+    <item type="id" name="next_filter_other" />
     <item type="id" name="next_audio_all" />
     <item type="id" name="next_audio_dub" />
     <item type="id" name="next_audio_sub" />
     <string name="next_source_label">Source</string>
     <string name="next_search_sources">Search sources</string>
     <string name="next_source_actions">Source actions</string>
-    <string name="next_browse_all">For you</string>
+    <string name="next_browse_all">All</string>
     <string name="next_live">Live</string>
     <string name="next_audio_all">All audio</string>
     <string name="next_audio_dub">Dub</string>
@@ -30,4 +33,35 @@
     <string name="next_select_source">Choose source</string>
     <string name="next_open_source_settings">Source settings</string>
     <string name="next_source_search">Search this source</string>
+    <string name="next_search_scope_all">All sources</string>
+    <string name="next_search_scope_current">Current source</string>
+    <string name="next_search_scope_custom">Selected sources</string>
+    <string name="next_search_scope_all_short">All</string>
+    <string name="next_search_scope_current_short">Source</string>
+    <string name="next_search_scope_custom_short">Selected</string>
+    <string name="next_search_recent">Recent searches</string>
+    <string name="next_search_results">Results</string>
+    <string name="next_search_idle">Search for a film, series or anime.</string>
+    <string name="next_search_loading">Searching…</string>
+    <string name="next_search_no_source">Choose a source from Home first.</string>
+    <string name="next_search_scope_label">Search in</string>
+    <string name="next_search_current_named">Current source: %1$s</string>
+    <item type="id" name="next_tracking_settings" />
+    <item type="id" name="next_recommendations" />
+    <string name="next_tracking_services">Tracking services</string>
+    <string name="next_tracking_disabled">Disabled (local history only)</string>
+    <string name="next_tracking_no_extension">Install a compatible tracking extension. Local watch history is kept even without a service.</string>
+    <string name="next_tracking_configure">Connect or manage account</string>
+    <string name="next_tracking_select">Use this service for recommendations</string>
+    <string name="next_tracking_sync">Sync local watch history</string>
+    <string name="next_tracking_history">View service history</string>
+    <string name="next_tracking_sync_confirm">Send up to 30 unsynced completed watches to %1$s? Local history will be retained. Titles without reliable identifiers will be skipped.</string>
+    <string name="next_tracking_sync_result">Synced: %1$d · Skipped: %2$d</string>
+    <string name="next_tracking_for_you">For you</string>
+    <string name="next_tracking_empty">No results yet.</string>
+    <string name="next_tracking_loading">Loading…</string>
+    <string name="next_tracking_error">Service unavailable or authorization required. Your local history is safe.</string>
+    <string name="next_tracking_import">Install extension from file</string>
+    <string name="next_tracking_import_warning">Install only .cs3 extensions you trust. Extensions run code inside the application.</string>
+    <string name="next_tracking_import_success">Extension loaded. Open Tracking services to configure it.</string>
 </resources>

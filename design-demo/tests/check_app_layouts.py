@@ -49,21 +49,29 @@ class LayoutChecks(unittest.TestCase):
                                    if node.get(ANDROID + "id"))
                 before, after = bindings(original), bindings(current)
                 self.assertFalse(before - after, "Original IDs and widget types must remain")
-                allowed = {("@id/next_top_bar", "com.lagradost.cloudstream3.ui.next.NextNavigationBar")}
+                allowed = {("@id/next_top_bar", "com.lagradost.cloudstream3.ui.next.NextNavigationBar"), ("@+id/next_search_scope", "TextView"), ("@+id/next_search_status", "TextView")}
                 self.assertTrue(set(after - before).issubset(allowed))
 
     def test_search_overlay_below_header(self):
-        for name in ("fragment_search", "fragment_search_tv"):
-            with self.subTest(name=name):
-                tree = layout(name)
-                overlay = by_id(tree, "search_suggestions_recycler")
-                parent = next(node for node in tree.iter() if overlay in list(node))
-                self.assertEqual(parent.tag, "FrameLayout")
-                self.assertEqual(parent.get(ANDROID + "layout_weight"), "1")
-                self.assertIs(list(parent)[-1], overlay)
-                self.assertIsNone(overlay.get(ANDROID + "layout_marginTop"))
-                for name in ("search_history_recycler", "search_master_recycler", "search_autofit_results"):
-                    self.assertIn(by_id(tree, name), list(parent))
+        phone = layout("fragment_search")
+        tv = layout("fragment_search_tv")
+        for tree in (phone, tv):
+            overlay = by_id(tree, "search_suggestions_recycler")
+            history = by_id(tree, "search_history_recycler")
+            parent = next(node for node in tree.iter() if overlay in list(node))
+            self.assertEqual(parent.tag, "FrameLayout")
+            self.assertIs(list(parent)[-1], overlay)
+            self.assertIn(history, list(parent))
+            self.assertIsNone(overlay.get(ANDROID + "layout_marginTop"))
+            scope = by_id(tree, "next_search_scope")
+            self.assertEqual(scope.get(ANDROID + "focusable"), "true")
+        columns = list(tv)[0]
+        self.assertEqual(columns.get(ANDROID + "orientation"), "horizontal")
+        left, right = list(columns)
+        self.assertIn(by_id(tv, "main_search"), list(left.iter()))
+        self.assertIn(by_id(tv, "search_history_recycler"), list(left.iter()))
+        for name in ("search_master_recycler", "search_autofit_results"):
+            self.assertIn(by_id(tv, name), list(right.iter()))
 
     def test_no_stale_phone_bookmark_focus_target(self):
         phone = layout("fragment_result")

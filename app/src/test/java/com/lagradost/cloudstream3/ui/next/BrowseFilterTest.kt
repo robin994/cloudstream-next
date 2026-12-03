@@ -34,4 +34,17 @@ class BrowseFilterTest {
         assertEquals(listOf(sub, both), BrowseFilter(BrowseCategory.ANIME, AnimeAudio.SUB).apply(catalogue))
         assertTrue(BrowseFilter(BrowseCategory.ANIME, AnimeAudio.DUB).matches(source.newAnimeSearchResponse("Episodes", "ep", fix = false) { episodes[DubStatus.Dubbed] = 2 }))
     }
+    @Test fun categoriesReflectSourceCapabilities() {
+        assertEquals(listOf(BrowseCategory.ANIME), BrowseCategory.available(setOf(TvType.Anime, TvType.OVA)))
+        assertEquals(listOf(BrowseCategory.ALL, BrowseCategory.MOVIES, BrowseCategory.SERIES, BrowseCategory.DOCUMENTARIES), BrowseCategory.available(setOf(TvType.Movie, TvType.TvSeries, TvType.Documentary)))
+        assertEquals(emptyList<BrowseCategory>(), BrowseCategory.available(emptySet()))
+        assertEquals(BrowseFilter(BrowseCategory.MOVIES), BrowseFilter(BrowseCategory.ANIME, AnimeAudio.DUB).forSource(setOf(TvType.Movie)))
+    }
+    @Test fun scopeNeverWidensAnEmptySelection() {
+        val eligible = setOf("a", "b")
+        assertEquals(eligible, SearchScope.ALL.providers(eligible, "a", emptySet()))
+        assertEquals(setOf("a"), SearchScope.CURRENT.providers(eligible, "a", setOf("b")))
+        assertEquals(emptySet<String>(), SearchScope.CURRENT.providers(eligible, "missing", eligible))
+        assertEquals(emptySet<String>(), SearchScope.CUSTOM.providers(eligible, "a", emptySet()))
+    }
 }

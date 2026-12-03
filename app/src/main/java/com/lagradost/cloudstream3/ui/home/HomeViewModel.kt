@@ -25,6 +25,7 @@ import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.next.BrowseFilter
+import com.lagradost.cloudstream3.ui.next.BrowseCategory
 import com.lagradost.cloudstream3.ui.APIRepository.Companion.noneApi
 import com.lagradost.cloudstream3.ui.APIRepository.Companion.randomApi
 import com.lagradost.cloudstream3.ui.WatchType
@@ -130,9 +131,10 @@ class HomeViewModel : ViewModel() {
     @Volatile private var catalogueFilter = BrowseFilter()
 
     fun setBrowseFilter(value: BrowseFilter) {
-        if (_browseFilter.value == value) return
-        _browseFilter.value = value
-        catalogueFilter = value
+        val normalized = value.forSource(repo?.api?.supportedTypes.orEmpty())
+        if (catalogueFilter == normalized) return
+        _browseFilter.value = normalized
+        catalogueFilter = normalized
         // Reload the selected provider rather than inventing a cross-provider catalogue.
         loadAndCancel(apiName.value ?: DataStoreHelper.currentHomePage, forceReload = true)
     }
@@ -227,6 +229,10 @@ class HomeViewModel : ViewModel() {
     private fun loadAndCancel(api: MainAPI) {
         //println("loaded ${api.name}")
         onGoingLoad?.cancel()
+        val nextFilter = if (repo?.name != api.name) BrowseFilter(BrowseCategory.defaultFor(api.supportedTypes))
+            else catalogueFilter.forSource(api.supportedTypes)
+        catalogueFilter = nextFilter
+        _browseFilter.postValue(nextFilter)
         isCurrentlyLoadingName = api.name
         onGoingLoad = load(api)
     }

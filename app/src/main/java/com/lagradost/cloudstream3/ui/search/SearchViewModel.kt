@@ -18,6 +18,7 @@ import com.lagradost.cloudstream3.mvvm.launchSafe
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.next.BrowseFilter
+import com.lagradost.cloudstream3.ui.next.SearchScope
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
 import kotlinx.coroutines.Dispatchers
@@ -53,12 +54,16 @@ class SearchViewModel : ViewModel() {
     private var repos = apis.withLock { apis.map { APIRepository(it) } }
 
     fun clearSearch() {
+        currentSearchIndex++
+        onGoingSearch?.cancel()
+        lastQuery = null
         _searchResponse.postValue(Resource.Success(ExpandableSearchList(emptyList(), 0, false)))
         _currentSearch.postValue(emptyMap())
         expandableSearches.clear()
     }
 
     var lastQuery: String? = null
+    var searchScope = SearchScope.ALL
 
     /** Save which providers can searched again and which search result page they are on.
      * Maps provider name to search list.
@@ -230,6 +235,7 @@ class SearchViewModel : ViewModel() {
                         key = key,
                     )
                 )
+                updateHistory()
             }
 
             _searchResponse.postValue(Resource.Loading())

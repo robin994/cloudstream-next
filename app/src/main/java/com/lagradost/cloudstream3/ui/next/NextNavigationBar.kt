@@ -14,6 +14,9 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 
@@ -21,8 +24,8 @@ import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : LinearLayout(context, attrs) {
     companion object {
         val navigation = listOf(
-            Triple(R.id.next_nav_home, R.id.navigation_home, R.string.title_home),
             Triple(R.id.next_nav_search, R.id.navigation_search, R.string.title_search),
+            Triple(R.id.next_nav_home, R.id.navigation_home, R.string.title_home),
             Triple(R.id.next_nav_library, R.id.navigation_library, R.string.library),
             Triple(R.id.next_nav_downloads, R.id.navigation_downloads, R.string.title_downloads),
             Triple(R.id.next_nav_settings, R.id.navigation_settings, R.string.title_settings)
@@ -34,7 +37,10 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         Triple(R.id.next_filter_movies, BrowseCategory.MOVIES, R.string.movies),
         Triple(R.id.next_filter_series, BrowseCategory.SERIES, R.string.tv_series),
         Triple(R.id.next_filter_anime, BrowseCategory.ANIME, R.string.anime),
-        Triple(R.id.next_filter_live, BrowseCategory.LIVE, R.string.next_live)
+        Triple(R.id.next_filter_live, BrowseCategory.LIVE, R.string.next_live),
+        Triple(R.id.next_filter_cartoons, BrowseCategory.CARTOONS, R.string.cartoons),
+        Triple(R.id.next_filter_documentaries, BrowseCategory.DOCUMENTARIES, R.string.documentaries),
+        Triple(R.id.next_filter_other, BrowseCategory.OTHER, R.string.others)
     )
     private val audio = listOf(
         Triple(R.id.next_audio_all, AnimeAudio.ALL, R.string.next_audio_all),
@@ -46,9 +52,12 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     var onActions: (View) -> Unit = {}
     var onProfile: () -> Unit = {}
     var onFilter: (BrowseFilter) -> Unit = {}
+    var onRecommendations: () -> Unit = {}
+    private var hasRecommendations = false
     private var selected = R.id.navigation_home
     private var filter = BrowseFilter()
     private var sourceName: String? = null
+    private var sourceTypes: Set<TvType> = emptySet()
     private var homeEmpty = false
     private val top = row()
     private val nav = row()
@@ -59,6 +68,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     private val source = pill(R.id.next_source, R.string.next_select_source) { onSource() }
     private val actions = pill(R.id.next_source_actions, R.string.next_source_actions) { onActions(it) }
     private val profile = pill(R.id.next_profile, R.string.account) { onProfile() }
+    private val recommendations = pill(R.id.next_recommendations, R.string.next_tracking_for_you) { onRecommendations() }
     private val notice = TextView(context)
     private val brand = TextView(context).apply {
         text = "NEXT"
@@ -97,10 +107,21 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         actions.contentDescription = context.getString(R.string.next_source_actions)
         profile.setText(R.string.account)
         profile.contentDescription = context.getString(R.string.account)
+        tabs[R.id.next_nav_search]?.apply {
+            text = ""
+            contentDescription = context.getString(R.string.title_search)
+            val icon = AppCompatResources.getDrawable(context, R.drawable.search_icon)?.mutate()
+            icon?.let {
+                it.setBounds(0, 0, dp(22), dp(22))
+                DrawableCompat.setTintList(it, textColors)
+                setCompoundDrawables(it, null, null, null)
+            }
+        }
         controls.addView(source)
         controls.addView(actions)
         controls.addView(profile)
         categoryRow.addView(audioRow)
+        categoryRow.addView(recommendations, 0)
         notice.apply {
             text = context.getString(R.string.next_filtered_empty)
             textSize = 13f
@@ -182,8 +203,9 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         if (w > 0 && wide != nextWide) post { layoutRows(nextWide); render() }
     }
     fun selectDestination(destination: Int) { selected = destination; render() }
-    fun setSourceName(name: String?) { sourceName = name; render() }
+    fun setSource(name: String?, types: Set<TvType>) { sourceName = name; sourceTypes = types; render() }
     fun setFilter(value: BrowseFilter) { filter = value; render() }
+    fun setRecommendationsAvailable(value: Boolean) { hasRecommendations = value; render() }
     fun setHomeEmpty(value: Boolean) { homeEmpty = value; render() }
     fun focusSelected(): Boolean = tabs[tabId(selected)]?.requestFocus() == true
     fun ownsFocus(view: View?): Boolean {
@@ -192,8 +214,11 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         return false
     }
     private fun render() {
-        val browse = selected == R.id.navigation_home || selected == R.id.navigation_search
-        categoryScroll.isVisible = browse
+        val browse = selected == R.id.navigation_home
+        val available = BrowseCategory.available(sourceTypes)
+        categoryPills.forEach { (category, view) -> view.isVisible = category in available }
+        recommendations.isVisible = browse && hasRecommendations
+        categoryScroll.isVisible = browse && (available.isNotEmpty() || hasRecommendations)
         source.isVisible = browse
         actions.isVisible = selected == R.id.navigation_home
         source.text = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources) + " \u2304"
@@ -201,7 +226,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         source.contentDescription = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources)
             else context.getString(R.string.next_source_label) + ": " + (sourceName ?: context.getString(R.string.none))
         notice.isVisible = selected == R.id.navigation_home && homeEmpty && filter.category != BrowseCategory.ALL
-        audioRow.isVisible = filter.category == BrowseCategory.ANIME
+        audioRow.isVisible = browse && filter.category == BrowseCategory.ANIME && BrowseCategory.ANIME in available
         navigation.forEach { (id, dest, _) -> tabs[id]?.isSelected = dest == selected }
         categoryPills.forEach { (c, v) -> v.isSelected = c == filter.category }
         audioPills.forEach { (a, v) -> v.isSelected = a == filter.audio }
@@ -209,11 +234,11 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         val upper = tabs.values.toList() + listOf(source, actions, profile).filter { it.isVisible }
         linkHorizontal(if (wide == true) upper else tabs.values.toList())
         if (wide != true) linkHorizontal(listOf(source, actions, profile).filter { it.isVisible })
-        val lower = categoryPills.values.toList() + if (audioRow.isVisible) audioPills.values.toList() else emptyList()
+        val lower = listOf(recommendations).filter { it.isVisible } + categoryPills.values.filter { it.isVisible } + if (audioRow.isVisible) audioPills.values.toList() else emptyList()
         linkHorizontal(lower)
-        tabs.values.forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.id ?: View.NO_ID else View.NO_ID }
+        tabs.values.forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.takeIf { it.isVisible }?.id ?: lower.firstOrNull()?.id ?: View.NO_ID else View.NO_ID }
         lower.forEach { it.nextFocusUpId = tabId(selected); it.nextFocusDownId = View.NO_ID }
-        listOf(source, actions, profile).forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.id ?: View.NO_ID else View.NO_ID }
+        listOf(source, actions, profile).forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.takeIf { it.isVisible }?.id ?: lower.firstOrNull()?.id ?: View.NO_ID else View.NO_ID }
     }
     private fun linkHorizontal(items: List<View>) {
         items.forEachIndexed { index, v ->

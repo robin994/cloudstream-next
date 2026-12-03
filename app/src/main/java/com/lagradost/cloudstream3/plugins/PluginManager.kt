@@ -512,10 +512,7 @@ object PluginManager {
             val res = dir.mkdirs()
             if (!res) {
                 Log.w(TAG, "Failed to create local directories")
-                // We have tried to load local plugins, but exit early.
-                // This needs to be true to prevent the downloader waiting for plugins.
-                loadedLocalPlugins = true
-                return
+                // Scoped storage can deny this legacy folder. Continue with explicitly imported files.
             }
         }
 
@@ -563,8 +560,61 @@ object PluginManager {
             }
         }
 
+        importedExtensionDir(context).listFiles()?.filter { it.isFile && it.extension == "cs3" }
+            ?.sortedBy { it.name }?.forEach { maybeLoadPlugin(context, it) }
         loadedLocalPlugins = true
         afterPluginsLoadedEvent.invoke(forceReload)
+    }
+
+    // Explicit user import using the Storage Access Framework; no all-files permission.
+    fun importedExtensionDir(context: Context): File = File(context.filesDir, "next-imported-extensions")
+    suspend fun importExtension(context: Context, uri: android.net.Uri): Boolean {
+        if (isSafeMode()) return false
+        val dir = importedExtensionDir(context).apply { mkdirs() }
+        val temp = File.createTempFile("import-", ".tmp", dir)
+        var destination: File? = null
+        try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 20L * 1024 * 1024) { "Extension too large" }
+                        digest.update(buffer, 0, count)
+                        output.write(buffer, 0, count)
+                    }
+                }
+            } ?: return false
+            val manifest = java.util.zip.ZipFile(temp).use { zip ->
+                val entry = zip.getEntry("manifest.json") ?: return false
+                require(entry.size in 1L..65536L)
+                require(zip.getEntry("classes.dex") != null)
+                zip.getInputStream(entry).bufferedReader().use { parseJson<BasePlugin.Manifest>(it.readText()) }
+            }
+            require(!manifest.pluginClassName.isNullOrBlank())
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            val name = getPluginSanitizedFileName(manifest.name ?: "extension")
+            val file = File(dir, "$name-${hash.take(16)}.cs3")
+            if (!file.exists()) {
+                require(temp.renameTo(file))
+                destination = file
+            }
+            val loaded = loadPlugin(context, file, PluginData(manifest.name ?: file.name, null, false, file.absolutePath, PLUGIN_VERSION_NOT_SET))
+            if (!loaded) {
+                unloadPlugin(file.absolutePath)
+                deletePluginData(getPluginsLocal().firstOrNull { it.filePath == file.absolutePath })
+                destination?.delete()
+            }
+            return loaded
+        } catch (e: Exception) {
+            destination?.let { unloadPlugin(it.absolutePath); it.delete() }
+            logError(e)
+            return false
+        } finally { temp.delete() }
     }
 
     /** @return true if safe mode is enabled in any possible way. */
@@ -675,6 +725,7 @@ object PluginManager {
             currentlyLoading = null
             true
         } catch (e: Throwable) {
+            com.lagradost.cloudstream3.tracking.TrackingRegistry.providers.unregister(filePath)
             Log.e(TAG, "Failed to load $file: ${Log.getStackTraceString(e)}")
             showToast(
                 // context.getActivity(), // we are not always on the main thread
@@ -700,6 +751,7 @@ object PluginManager {
             Log.e(TAG, "Failed to run beforeUnload $absolutePath: ${Log.getStackTraceString(e)}")
         }
 
+        com.lagradost.cloudstream3.tracking.TrackingRegistry.providers.unregister(absolutePath)
         // remove all registered apis
         APIHolder.apis.filter { api -> api.sourcePlugin == plugin.filename }.forEach {
             removePluginMapping(it)

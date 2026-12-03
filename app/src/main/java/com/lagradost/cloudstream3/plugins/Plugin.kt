@@ -28,6 +28,11 @@ abstract class Plugin : BasePlugin() {
         VideoClickActionHolder.allVideoClickActions.add(element)
     }
 
+    /** Register a replaceable watch-history/recommendation extension for Next. */
+    fun registerTrackingProvider(provider: com.lagradost.cloudstream3.tracking.TrackingProvider) {
+        com.lagradost.cloudstream3.tracking.TrackingRegistry.providers.register(requireNotNull(filename), provider)
+    }
+
     /**
      * This will contain your resources if you specified requiresResources in gradle
      */

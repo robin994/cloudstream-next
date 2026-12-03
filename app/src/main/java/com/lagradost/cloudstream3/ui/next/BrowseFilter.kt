@@ -11,7 +11,19 @@ enum class BrowseCategory(val types: Set<TvType>) {
     MOVIES(setOf(TvType.Movie)),
     SERIES(setOf(TvType.TvSeries, TvType.AsianDrama)),
     ANIME(setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)),
-    LIVE(setOf(TvType.Live));
+    LIVE(setOf(TvType.Live)),
+    CARTOONS(setOf(TvType.Cartoon)),
+    DOCUMENTARIES(setOf(TvType.Documentary)),
+    OTHER(setOf(TvType.Torrent, TvType.NSFW, TvType.Others, TvType.Music, TvType.AudioBook,
+        TvType.CustomMedia, TvType.Audio, TvType.Podcast, TvType.Video));
+
+    companion object {
+        fun available(types: Collection<TvType>): List<BrowseCategory> {
+            val supported = entries.filter { it != ALL && it.supports(types) }
+            return if (supported.size > 1) listOf(ALL) + supported else supported
+        }
+        fun defaultFor(types: Collection<TvType>): BrowseCategory = available(types).firstOrNull() ?: ALL
+    }
 
     fun supports(types: Collection<TvType>) = this == ALL || types.any(this.types::contains)
 }
@@ -19,6 +31,12 @@ enum class BrowseCategory(val types: Set<TvType>) {
 enum class AnimeAudio { ALL, DUB, SUB }
 
 data class BrowseFilter(val category: BrowseCategory = BrowseCategory.ALL, val audio: AnimeAudio = AnimeAudio.ALL) {
+    fun forSource(types: Collection<TvType>): BrowseFilter {
+        val available = BrowseCategory.available(types)
+        val normalized = if (category in available) category else BrowseCategory.defaultFor(types)
+        return BrowseFilter(normalized, if (normalized == BrowseCategory.ANIME && category == normalized) audio else AnimeAudio.ALL)
+    }
+
     fun matches(response: SearchResponse): Boolean {
         if (category != BrowseCategory.ALL && response.type !in category.types) return false
         if (category != BrowseCategory.ANIME || audio == AnimeAudio.ALL) return true
