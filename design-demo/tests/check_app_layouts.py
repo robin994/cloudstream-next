@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate the restyle's XML and preserve original ViewBinding contracts."""
 import argparse
+import re
 import subprocess
 import tempfile
 import unittest
@@ -60,6 +61,39 @@ class LayoutChecks(unittest.TestCase):
                 self.assertIsNone(overlay.get(ANDROID + "layout_marginTop"))
                 for name in ("search_history_recycler", "search_master_recycler", "search_autofit_results"):
                     self.assertIn(by_id(tree, name), list(parent))
+
+    def test_no_stale_phone_bookmark_focus_target(self):
+        phone = layout("fragment_result")
+        for node in phone.iter():
+            for attribute, value in node.attrib.items():
+                if attribute.startswith(ANDROID + "nextFocus"):
+                    self.assertNotIn(value, {"@id/result_bookmark_button", "@id/result_bookmark_Button"})
+        tv = layout("fragment_result_tv")
+        self.assertIsNotNone(by_id(tv, "result_bookmark_Button"))
+        for node in tv.iter():
+            for attribute, value in node.attrib.items():
+                if attribute.startswith(ANDROID + "nextFocus"):
+                    self.assertNotEqual(value, "@id/result_bookmark_button")
+
+    def test_xml_and_compose_dark_palette_match(self):
+        colors = {node.get("name"): node.text.strip().upper()
+                  for node in ET.parse(RES / "values/colors.xml").getroot()
+                  if node.tag == "color" and node.text}
+        palette = (ROOT / "shared/src/commonMain/kotlin/com/lagradost/cloudstream4/theme/Palette.kt").read_text()
+        for xml, kotlin in {
+            "colorPrimary": "Primary",
+            "colorPrimaryDark": "PrimaryDark",
+            "primaryGrayBackground": "DarkPrimaryGrayBg",
+            "primaryBlackBackground": "DarkBlackBg",
+            "iconGrayBackground": "DarkIconGrayBg",
+            "boxItemBackground": "DarkBoxItemBg",
+            "textColor": "DarkText",
+            "grayTextColor": "DarkGrayText",
+        }.items():
+            with self.subTest(color=xml):
+                match = re.search(r"val " + kotlin + r" = Color\(0xFF([0-9A-Fa-f]{6})\)", palette)
+                self.assertIsNotNone(match)
+                self.assertEqual(colors[xml], "#" + match.group(1).upper())
 
     def test_tv_rail_and_action_strip(self):
         rail = by_id(layout("activity_main_tv"), "nav_rail_view")

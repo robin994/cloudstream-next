@@ -14,7 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 enum class CloudStreamThemeMode {
-    /** "Black" standard dark, #111111 backgrounds */
+    /** "Black" standard dark, #101416 backgrounds */
     Dark,
 
     /** "Amoled" / "AmoledLight" pure black (#000000) */

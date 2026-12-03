@@ -30,7 +30,7 @@ fun Modifier.ripple(
 )*/
 
 // no dimens.xml allowed in compose :/
-fun RoundedShape() = RoundedCornerShape(10.dp)
+fun RoundedShape() = RoundedCornerShape(14.dp)
 
 @Composable
 fun Modifier.rounded(): Modifier =
@@ -77,7 +77,7 @@ fun Modifier.focusOutline(
 fun Modifier.whiteOutline(hasFocus: Boolean, shape: Shape = RoundedShape()): Modifier {
     return if (hasFocus) {
         this.border(
-            width = 1.dp,
+            width = 3.dp,
             color = MaterialTheme.colorScheme.onBackground,
             shape = shape
         )

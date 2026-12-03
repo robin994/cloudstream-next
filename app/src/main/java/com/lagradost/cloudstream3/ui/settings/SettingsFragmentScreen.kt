@@ -7,6 +7,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -44,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -220,7 +223,7 @@ object SettingsFragmentScreen : Screen {
         }
 
         Scaffold { _ ->
-            Column(modifier = Modifier.verticalScroll(outerListState)) {
+            Column(modifier = Modifier.verticalScroll(outerListState).padding(horizontal = if (isLayout(TV)) 24.dp else 12.dp)) {
                 Spacer(modifier = Modifier.height(MaterialTheme.padding.small))
 
                 val default = DataStoreHelper.getDefaultAccount(
@@ -233,8 +236,10 @@ object SettingsFragmentScreen : Screen {
 
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .focusOutline()
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .focusOutline(shape = RoundedCornerShape(18.dp))
                         .clickable {
                             activity.navigate(
                                 R.id.accountSelectActivity,
@@ -283,7 +288,8 @@ object SettingsFragmentScreen : Screen {
                     }, empty = {
                         Column(
                             modifier = Modifier
-                                .nestedScroll(parentFirstScrollConnection)
+                                .nestedScroll(parentFirstScrollConnection),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             screens.forEach { settingsTab ->
                                 SettingsTab(settingsTab)
@@ -432,7 +438,11 @@ object SettingsFragmentScreen : Screen {
     @Composable
     fun SettingsTab(settingsTab: SettingsNavigation) {
         TextPreferenceWidget(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer),
             title = stringResource(settingsTab.title),
+            iconTint = MaterialTheme.colorScheme.primary,
             icon = painterResource(settingsTab.icon),
             // This can not be converted to joinToString due to stringResource being composable
             subtitle =

@@ -65,7 +65,7 @@ class UIPreferences(preferences: PreferenceStore) {
         "primary_color_key", "Normal"
     )
     val theme = preferences.getString(
-        "app_theme_key", "AmoledLight"
+        "app_theme_key", "Black"
     )
     val layout = preferences.getInt(
         "app_layout_key", -1

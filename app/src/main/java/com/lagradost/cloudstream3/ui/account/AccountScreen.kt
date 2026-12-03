@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -400,7 +401,8 @@ object AccountScreen {
                         },
                         keyboardOptions = KeyboardOptions.Default.copy(
                             imeAction = ImeAction.Done,
-                            keyboardType = KeyboardType.PersonName,
+                            keyboardType = KeyboardType.Text,
+                            capitalization = KeyboardCapitalization.Words,
                         ),
                         placeHolder = stringResource(R.string.name)
                     )

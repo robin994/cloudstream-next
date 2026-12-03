@@ -48,3 +48,7 @@ python3 design-demo/tests/check_app_layouts.py --aapt2 "$ANDROID_HOME/build-tool
 ```
 
 Before accepting a full preview, verify the debug APK signature and package, install on an Android phone and Android TV, and exercise the real startup/setup, repository installation, a user-authorized source, home, search, result details, source and subtitle selection, playback, watch history, profiles, downloads and settings. Repeat navigation and Back using a remote only on TV. Static source and resource checks do not prove these runtime workflows work.
+
+### Integrated visual preview
+
+The real Android debug build is branded CloudStream Next. The default theme now uses the graphite/teal palette in both XML and Compose; saved user-selected themes remain supported. Repository rows, settings cards, TV home hero, downloads and player focus indicators use the same visual treatment. The Android SDK 36.1 compatibility changes preserve profile editing and subtitle-style persistence without using APIs introduced in the SDK 37 Compose stack. The separate historical prototype is not the application to install.

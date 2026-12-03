@@ -8,7 +8,8 @@
     android:background="?attr/selectableItemBackground"
     android:nextFocusRight="@id/action_button"
     android:orientation="horizontal"
-    android:padding="12dp">
+    android:minHeight="76dp"
+    android:padding="16dp">
 
     <ImageView
         android:id="@+id/entry_icon"
@@ -31,7 +32,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="?attr/textColor"
-            android:textSize="16sp"
+            android:textSize="17sp"
             tools:text="Test repository" />
 
         <LinearLayout
@@ -101,7 +102,7 @@
             android:layout_height="wrap_content"
             android:singleLine="true"
             android:textColor="?attr/grayTextColor"
-            android:textSize="12sp"
+            android:textSize="14sp"
             tools:text="https://github.com/..." />
 
         <com.google.android.material.button.MaterialButton

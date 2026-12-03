@@ -14,9 +14,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,7 +142,7 @@ object SubtitlesScreen : SearchableSettings {
         var state by subtitleStyleState
         val context = LocalContext.current
 
-        SideEffect(state) {
+        LaunchedEffect(context, state) {
             // When we modify the state, we modify the stored data
             context.saveStyle(state)
         }

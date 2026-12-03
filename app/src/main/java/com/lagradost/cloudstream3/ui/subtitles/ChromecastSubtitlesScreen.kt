@@ -2,8 +2,8 @@ package com.lagradost.cloudstream3.ui.subtitles
 
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,7 +49,7 @@ object ChromecastSubtitlesScreen : SearchableSettings {
         var state by chromeCastSubtitleState
         val context = LocalContext.current
 
-        SideEffect(state) {
+        LaunchedEffect(context, state) {
             // When we modify the state, we modify the stored data
             context.saveStyle(state)
         }
