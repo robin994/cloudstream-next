@@ -1873,6 +1873,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             onBrowseSources = { catalogue.selectPersonal(false) }
             observe(catalogue.personal) { setPersonalHome(it) }
             observe(home.currentAccount) {
+                setProfile(it ?: DataStoreHelper.getCurrentAccount())
                 if (navController.currentDestination?.id == R.id.navigation_discover) catalogue.refresh(discover = true)
                 else if (navController.currentDestination?.id == R.id.navigation_home && catalogue.personal.value == true) catalogue.refresh()
             }

@@ -18,6 +18,12 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.drawable.DrawableCompat
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.R
+import android.widget.ImageView
+import android.widget.FrameLayout
+import android.view.ViewOutlineProvider
+import android.graphics.Outline
+import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
 import com.lagradost.cloudstream3.ui.catalog.CatalogPage
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 
@@ -70,7 +76,23 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     private val categoryScroll = scroller(categoryRow)
     private val source = pill(R.id.next_source, R.string.next_select_source) { onSource() }
     private val actions = pill(R.id.next_source_actions, R.string.next_source_actions) { onActions(it) }
-    private val profile = pill(R.id.next_profile, R.string.account) { onProfile() }
+    private val avatar = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        outlineProvider = object : ViewOutlineProvider() { override fun getOutline(view: View, outline: Outline) { outline.setOval(0,0,view.width,view.height) } }
+        clipToOutline = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val profile = FrameLayout(context).apply {
+        id = R.id.next_profile; isFocusable = true; isClickable = true
+        tag = context.getString(R.string.tv_no_focus_tag)
+        layoutParams = LayoutParams(dp(46),dp(46)).apply { marginEnd = dp(3) }
+        addView(avatar, FrameLayout.LayoutParams(dp(36),dp(36),Gravity.CENTER))
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), shape(Color.WHITE))
+            addState(intArrayOf(), shape(Color.TRANSPARENT))
+        }
+        setOnClickListener { onProfile() }
+    }
     private val recommendations = pill(R.id.next_recommendations, R.string.next_tracking_for_you) { onRecommendations() }
     private val browseSources = pill(R.id.next_browse_sources, R.string.next_catalog_sources) { onBrowseSources() }
     private val notice = TextView(context)
@@ -109,8 +131,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         source.ellipsize = TextUtils.TruncateAt.END
         actions.text = "\u22ef"
         actions.contentDescription = context.getString(R.string.next_source_actions)
-        profile.setText(R.string.account)
-        profile.contentDescription = context.getString(R.string.account)
+        setProfile(DataStoreHelper.getCurrentAccount())
         tabs[R.id.next_nav_search]?.apply {
             text = ""
             contentDescription = context.getString(R.string.title_search)
@@ -206,6 +227,10 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         super.onSizeChanged(w, h, oldw, oldh)
         val nextWide = w >= dp(720)
         if (w > 0 && wide != nextWide) post { layoutRows(nextWide); render() }
+    }
+    fun setProfile(account: DataStoreHelper.Account?) {
+        profile.contentDescription = account?.let { context.getString(R.string.next_profile_active, it.name) } ?: context.getString(R.string.account)
+        if (account != null) avatar.loadImage(account.image) else avatar.setImageResource(R.drawable.ic_outline_account_circle_24)
     }
     fun selectDestination(destination: Int) { selected = destination; render() }
     fun setSource(name: String?, types: Set<TvType>) { sourceName = name; sourceTypes = types; render() }

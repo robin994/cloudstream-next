@@ -331,17 +331,16 @@ class CatalogDetailFragment : Fragment() {
             Toast.makeText(ctx, when (result) { true -> R.string.next_catalog_reminder_set; false -> R.string.next_catalog_reminder_cancelled; null -> R.string.next_catalog_reminder_unavailable }, Toast.LENGTH_LONG).show()
             updateActions()
         }.also { actions.addView(it, LinearLayout.LayoutParams(-2,-2).apply { topMargin = dp(8) }) }
-        val tasteRow = row()
-        like = iconButton(R.string.next_taste_like) { chooseTaste(true) }.apply { text = "👍" }.also(tasteRow::addView)
-        dislike = iconButton(R.string.next_taste_dislike) { chooseTaste(false) }.apply { text = "👎" }.also(tasteRow::addView)
+        like = iconButton(R.string.next_taste_like) { chooseTaste(true) }.apply { text = "👍" }.also(actions::addView)
+        dislike = iconButton(R.string.next_taste_dislike) { chooseTaste(false) }.apply { text = "👎" }.also(actions::addView)
         previewFallback = inlineLink(R.string.next_preview_open) {
             previewMedia?.url?.let { url -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
         }.apply { isVisible = false }
-        // Ratings stay in a compact second row; avoid stretching the Play control.
+        // Keep taste feedback immediately beside the list action.
         // On wide screens the backdrop fills the right side; controls and synopsis remain readable on the left.
         if (wide) {
             caption.addView(taglineView); caption.addView(overviewView); caption.addView(overviewButton); caption.addView(actions); caption.addView(extras)
-            caption.addView(tasteRow); caption.addView(previewFallback)
+            caption.addView(previewFallback)
             val width = resources.displayMetrics.widthPixels
             hero.addView(caption, FrameLayout.LayoutParams((width * .56f).toInt(),-2,Gravity.BOTTOM or Gravity.START).apply { topMargin = dp(78) })
             hero.caption = caption
@@ -358,7 +357,14 @@ class CatalogDetailFragment : Fragment() {
             play?.updateLayoutParams<LinearLayout.LayoutParams> { width = 0; weight = 1f }
             save?.updateLayoutParams<LinearLayout.LayoutParams> { width = 0; weight = 1f }
             remind?.updateLayoutParams<LinearLayout.LayoutParams> { width = 0; weight = 1f }
-            infoColumn.addView(actions); infoColumn.addView(tasteRow)
+            // Narrow phones may scroll this action strip instead of clipping the ratings.
+            play?.updateLayoutParams<LinearLayout.LayoutParams> { width = -2; weight = 0f }
+            save?.updateLayoutParams<LinearLayout.LayoutParams> { width = -2; weight = 0f }
+            remind?.updateLayoutParams<LinearLayout.LayoutParams> { width = -2; weight = 0f }
+            infoColumn.addView(android.widget.HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false; isFocusable = false; clipToPadding = false
+                addView(actions, FrameLayout.LayoutParams(-2,-2))
+            }, LinearLayout.LayoutParams(-1,-2))
             if (extras.childCount > 0) {
                 selection?.updateLayoutParams<LinearLayout.LayoutParams> { width = 0; weight = 1f }
                 infoColumn.addView(extras)

@@ -5,6 +5,9 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import android.content.Intent
+import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKeys
 import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,7 +56,7 @@ class AccountSelectActivity2 : FragmentActivity(), BiometricCallback {
          *
          * In those cases we want to just go to the main activity instantly
          **/
-        if (hasLoggedIn && !isEditingFromMainActivity && !isFromMainActivity) {
+        if (hasLoggedIn && intent.action == Intent.ACTION_VIEW && intent.data != null && !isEditingFromMainActivity && !isFromMainActivity && DataStoreHelper.getCurrentAccount() != null) {
             navigateToMainActivity()
             return
         }
@@ -70,59 +73,20 @@ class AccountSelectActivity2 : FragmentActivity(), BiometricCallback {
         enableEdgeToEdgeCompat()
         setNavigationBarColorCompat(R.attr.primaryBlackBackground)
 
-        /**
-         * To avoid touching the UI layer, we use the raw state before the viewmodel is created
-         * to enable us to skip account selection but still use the ergonomics of AccountState
-         * */
-        val defaultName = getString(R.string.default_account)
-        val defaultAccount = Account(
-            keyIndex = 0,
-            name = defaultName,
-            defaultImageIndex = 0,
-        )
+        val existing = DataStoreHelper.getAccounts(this)
+        // Profile 0 in old versions may be implicit. Offer an explicit recovery/name step
+        // only if it has persisted data; never silently assign those data to a new profile.
+        val legacy = existing.none { it.keyIndex == 0 } && getKeys("0").orEmpty().isNotEmpty()
         val initialState = AccountState(
             canEditAccount = isEditingFromMainActivity,
             lastLoginKeyIndex = DataStoreHelper.selectedKeyIndex,
+            hasLegacyProfile = legacy,
             accounts = SearchableData.from(
-                /** We must always have a default account
-                 * even if DataStoreHelper.accounts.size = 0 */
-                data = persistentMapOf(defaultAccount.keyIndex to defaultAccount)
-                    .puttingAll(DataStoreHelper.accounts.associateBy { it.keyIndex }),
+                data = persistentMapOf<Int, Account>().puttingAll(existing.associateBy { it.keyIndex }),
                 sortedBy = sortByInt { it.keyIndex }
             )
         )
-
         val settings = AppSettings(this)
-        val skipAccountSelection = settings.security.skipAccountSelection.get()
-
-        /** Don't show account selection if there is only one account that exists */
-        if (
-            !isFromMainActivity &&
-            !isEditingFromMainActivity &&
-            (skipAccountSelection || initialState.accounts.data.size == 1)
-        ) {
-            /** We must have an account without a pin */
-            val currentAccount = initialState.accounts.data[initialState.lastLoginKeyIndex]
-            if (
-                currentAccount != null &&
-                currentAccount.lockPin == null
-            ) {
-                /**
-                 * Show toast if we have many accounts,
-                 * as it is unnecessary for 1 account
-                 * */
-                DataStoreHelper.setAccount(
-                    currentAccount,
-                    showToast = initialState.accounts.data.size > 1
-                )
-                /**
-                 * We avoid using the viewmodel Login as we
-                 * can return *before* we load Compose code!
-                 * */
-                navigateToMainActivity()
-                return
-            }
-        }
 
         /**
          * If this app is locked with biometrics,
@@ -148,14 +112,11 @@ class AccountSelectActivity2 : FragmentActivity(), BiometricCallback {
         setContent {
             val viewModel = viewModel<AccountViewModel2> {
                 AccountViewModel2(
-                    defaultAccount = defaultAccount,
                     initialState = initialState
                 )
             }
             val state by viewModel.state.collectAsState()
-            if (state.loggedInWith != null) {
-                navigateToMainActivity()
-            }
+            LaunchedEffect(state.loggedInWith) { if (state.loggedInWith != null) navigateToMainActivity() }
             CloudStreamThemeAppSettings {
                 AccountScreen.Content(state, viewModel::onAction)
             }

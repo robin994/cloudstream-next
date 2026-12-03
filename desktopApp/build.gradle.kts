@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -7,7 +8,7 @@ plugins {
 }
 
 kotlin {
-    jvm {}
+    jvm { compilerOptions { jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get())) } }
     sourceSets {
         jvmMain.dependencies {
             implementation(libs.bundles.compose)
@@ -32,14 +33,18 @@ tasks.withType<JavaExec> {
 compose.desktop {
     application {
         mainClass = "com.lagradost.cloudstream4.MainKt"
+        // Use a full JDK for jpackage, even when Android is built with Android Studio's JBR.
+        providers.environmentVariable("NEXT_DESKTOP_JAVA_HOME").orNull?.let { javaHome = it }
+        jvmArgs += listOf("--enable-native-access=ALL-UNNAMED")
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "CloudStream"
+            packageName = "CloudStream Next"
+            // macOS bundle versions must start with a positive integer.
             packageVersion = "1.0.0"
 
-            val iconsRoot = project.file("desktop-icons")
+            val iconsRoot = project.file("src/desktop-icons")
             macOS {
-                // iconFile.set(iconsRoot.resolve("icon-mac.icns"))
+                bundleID = "dev.cloudstream.next.desktop"
             }
             windows {
                 iconFile.set(iconsRoot.resolve("icon-windows.ico"))

@@ -182,6 +182,13 @@ object AccountScreen {
                         modifier = Modifier.padding(MaterialTheme.padding.large)
                     )
 
+                    if (state.accounts.data.isEmpty()) {
+                        Text(stringResource(R.string.next_profile_first), textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                    }
+                    if (state.hasLegacyProfile) {
+                        WhiteButton(text = stringResource(R.string.next_profile_recover)) { onAction(AccountAction.RecoverLegacyProfile) }
+                        Spacer(Modifier.height(16.dp))
+                    }
                     AccountsRow(
                         state = state, onAction = onAction,
                         modifier = Modifier
@@ -329,12 +336,12 @@ object AccountScreen {
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.background,
             confirmButton = {
-                if (exists) {
+                if (exists && !(AccountSelectActivity2.hasLoggedIn && account.keyIndex == DataStoreHelper.selectedKeyIndex)) {
                     WhiteButton(text = stringResource(R.string.delete)) {
                         pendingDialog = WaitForDialogType.DeleteAccount
                     }
                 }
-                WhiteButton(text = stringResource(R.string.sort_apply)) {
+                if (account.name.isNotBlank()) WhiteButton(text = stringResource(R.string.sort_apply)) {
                     if (account.lockPin == null) {
                         onAction(AccountAction.SaveAccount(account))
                         onAction(AccountAction.EditAccount(null))
@@ -451,7 +458,7 @@ object AccountScreen {
                         }
                     )
 
-                    if (account.keyIndex != 0) {
+                    run {
                         SwitchPreferenceWidget(
                             modifier = Modifier
                                 .rounded()
@@ -501,6 +508,8 @@ object AccountScreen {
             }
 
             var hasFocus by remember { mutableStateOf(false) }
+            val addFocus = remember { FocusRequester() }
+            LaunchedEffect(state.accounts.data.isEmpty()) { if (state.accounts.data.isEmpty() && state.editAccount == null) runCatching { addFocus.requestFocus() } }
             val size = 100.dp
             val innerPadding by animateDpAsState(
                 targetValue = if (hasFocus || isLayout(PHONE or EMULATOR)) 0.dp else MaterialTheme.padding.extraSmall,
@@ -516,6 +525,7 @@ object AccountScreen {
                 val interactionSource = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
+                        .focusRequester(addFocus)
                         .clickable(interactionSource = interactionSource, indication = null) {
                             onAction(AccountAction.NewAccount)
                         }
@@ -741,7 +751,7 @@ object AccountScreen {
         onLongClick: () -> Unit
     ) {
         val image = account.customImage
-            ?: DataStoreHelper.profileImages[account.defaultImageIndex % DataStoreHelper.profileImages.size]
+            ?: DataStoreHelper.profileImages[account.defaultImageIndex.coerceIn(DataStoreHelper.profileImages.indices)]
 
         val interactionSource = remember { MutableInteractionSource() }
         var hasFocus by remember { mutableStateOf(false) }

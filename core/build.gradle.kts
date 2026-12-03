@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.multiplatform.library)
@@ -13,7 +14,7 @@ kotlin {
         }
         minSdk = libs.versions.minSdk.get().toInt()
     }
-    jvm()
+    jvm { compilerOptions { jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get())) } }
     sourceSets {
         commonMain.dependencies {
             implementation(project(":library"))

@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.lint)
@@ -22,7 +23,7 @@ kotlin {
         }
     }
 
-    jvm()
+    jvm { compilerOptions { jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get())) } }
 
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")

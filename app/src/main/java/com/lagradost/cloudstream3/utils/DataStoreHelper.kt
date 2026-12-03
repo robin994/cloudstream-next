@@ -87,13 +87,8 @@ class UserPreferenceDelegate<T : Any>(
 object DataStoreHelper {
     // be aware, don't change the index of these as Account uses the index for the art
     val profileImages = arrayOf(
-        R.drawable.profile_bg_dark_blue,
-        R.drawable.profile_bg_blue,
-        R.drawable.profile_bg_orange,
-        R.drawable.profile_bg_pink,
-        R.drawable.profile_bg_purple,
-        R.drawable.profile_bg_red,
-        R.drawable.profile_bg_teal,
+        R.drawable.next_avatar_1, R.drawable.next_avatar_2, R.drawable.next_avatar_3, R.drawable.next_avatar_4,
+        R.drawable.next_avatar_5, R.drawable.next_avatar_6, R.drawable.next_avatar_dog, R.drawable.next_avatar_cat,
     )
 
     private var searchPreferenceProvidersStrings: List<String> by UserPreferenceDelegate(
@@ -230,13 +225,8 @@ object DataStoreHelper {
         }
     }
 
-    fun getAccounts(context: Context): List<Account> {
-        return accounts.toMutableList().apply {
-            val item = getDefaultAccount(context)
-            remove(item)
-            add(0, item)
-        }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun getAccounts(context: Context): List<Account> = accounts.distinctBy { it.keyIndex }.sortedBy { it.keyIndex }
 
     /** Gets the current selected account (or default), may return null if context is null and the user is using the default account */
     fun getCurrentAccount(): Account? {

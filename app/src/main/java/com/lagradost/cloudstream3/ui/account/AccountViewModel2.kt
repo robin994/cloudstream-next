@@ -36,13 +36,15 @@ data class AccountState(
     val editAccount: DataStoreHelper.Account? = null,
 
     /** We are currently logged in with this account, we use state instead of effect to prevent bugs */
-    val loggedInWith: Int? = null
+    val loggedInWith: Int? = null,
+    val hasLegacyProfile: Boolean = false,
 )
 
 @Immutable
 sealed class AccountAction {
     data class SetEditMode(val canEditAccount: Boolean) : AccountAction()
     object NewAccount : AccountAction()
+    object RecoverLegacyProfile : AccountAction()
     data class EditAccount(val account: DataStoreHelper.Account?) : AccountAction()
     data class SaveAccount(val account: DataStoreHelper.Account) : AccountAction()
     data class LoginWithAccount(val accountKeyIndex: Int) : AccountAction()
@@ -50,7 +52,6 @@ sealed class AccountAction {
 }
 
 class AccountViewModel2(
-    val defaultAccount: DataStoreHelper.Account,
     initialState : AccountState,
 ) : ViewModel(), StateContainer<AccountState> by DefaultStateContainer(initialState), ActionHandler<AccountAction> {
     fun updateAccount(
@@ -83,7 +84,7 @@ class AccountViewModel2(
                             /** Last => maxOf, this WILL break if we allow other sorting orders */
                             keyIndex = (accounts.sorted.lastOrNull() ?: 0) + 1,
                             /** This is not "translated", but that should not really be a problem */
-                            name = "Account ${accounts.data.size + 1}",
+                            name = "",
                             customImage = null,
                             defaultImageIndex = Random.nextInt(DataStoreHelper.profileImages.indices),
                             lockPin = null,
@@ -92,36 +93,25 @@ class AccountViewModel2(
                 }
             }
 
-            is AccountAction.DeleteAccount -> {
-                removeKeys(action.accountKeyIndex.toString())
-
-                /** If we remove the logged in account,
-                 * then we switch to the default account */
-                if (action.accountKeyIndex == DataStoreHelper.selectedKeyIndex) {
-                    val nextAccount = state.value.accounts.data[defaultAccount.keyIndex]
-                    /** This should never be non-null, but just in case! */
-                        ?: defaultAccount
-                    DataStoreHelper.setAccount(nextAccount)
-                    updateState { copy(lastLoginKeyIndex = nextAccount.keyIndex) }
-                }
-
-                updateAccount { accounts ->
-                    val pendingAccounts = accounts.removing(action.accountKeyIndex)
-
-                    /** We must always have a default account */
-                    if (pendingAccounts.data.containsKey(defaultAccount.keyIndex)) {
-                        pendingAccounts
-                    } else {
-                        pendingAccounts.adding(defaultAccount.keyIndex, defaultAccount)
-                    }
+            is AccountAction.RecoverLegacyProfile -> {
+                updateState {
+                    if (!hasLegacyProfile || accounts.data.containsKey(0)) this
+                    else copy(editAccount = DataStoreHelper.Account(0, "", defaultImageIndex = 0))
                 }
             }
-
+            is AccountAction.DeleteAccount -> {
+                // Do not switch to a different profile implicitly (it might be PIN protected).
+                // Active profile deletion is allowed from a subsequent selection, not while in use.
+                if (action.accountKeyIndex == DataStoreHelper.selectedKeyIndex && com.lagradost.cloudstream3.ui.account.AccountSelectActivity2.hasLoggedIn) return
+                removeKeys(action.accountKeyIndex.toString())
+                updateAccount { it.removing(action.accountKeyIndex) }
+            }
             is AccountAction.SaveAccount -> {
-                updateAccount { accounts ->
-                    /** `adding` has will "Replace" on same key, and "Add" on a new key */
-                    accounts.adding(action.account.keyIndex, action.account)
-                }
+                val name = action.account.name.trim()
+                if (name.isEmpty()) return
+                val account = action.account.copy(name = name, defaultImageIndex = action.account.defaultImageIndex.coerceIn(DataStoreHelper.profileImages.indices))
+                updateAccount { it.adding(account.keyIndex, account) }
+                if (account.keyIndex == 0) updateState { copy(hasLegacyProfile = false) }
             }
 
             is AccountAction.LoginWithAccount -> {

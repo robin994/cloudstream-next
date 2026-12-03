@@ -126,4 +126,7 @@
     <string name="next_catalog_more_overview">Altro</string>
     <string name="next_catalog_less_overview">Meno</string>
     <string name="next_preview_open">Apri trailer</string>
+    <string name="next_profile_first">Crea il tuo profilo per iniziare. Lista, cronologia e preferenze saranno personali.</string>
+    <string name="next_profile_recover">Recupera profilo precedente</string>
+    <string name="next_profile_active">Profilo: %1$s</string>
 </resources>

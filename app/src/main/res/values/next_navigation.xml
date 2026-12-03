@@ -151,4 +151,7 @@
     <string name="next_catalog_more_overview">More</string>
     <string name="next_catalog_less_overview">Less</string>
     <string name="next_preview_open">Open trailer</string>
+    <string name="next_profile_first">Create your own profile to get started. Your list, history and preferences will be personal.</string>
+    <string name="next_profile_recover">Recover previous profile</string>
+    <string name="next_profile_active">Profile: %1$s</string>
 </resources>
