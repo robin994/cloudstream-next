@@ -69,7 +69,7 @@
                     android:layout_marginStart="@dimen/navbar_width"
                     android:gravity="bottom"
                     android:orientation="vertical"
-                    android:padding="20dp">
+                    android:padding="28dp">
 
                     <ImageView
                         android:id="@+id/home_background_poster_watermark_badge_holder"
@@ -90,7 +90,7 @@
                         android:layout_marginTop="10dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:textSize="25sp"
+                        android:textSize="32sp"
                         android:textStyle="bold"
                         android:shadowColor="#B0000000"
                         android:shadowDx="0"

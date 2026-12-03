@@ -20,3 +20,7 @@ Dark graphite, warm off-white typography, teal accent; discovery home, search, l
 
 ## First milestone
 Shared search contracts, provider adapter, desktop shell. Existing Android UI remains intact. No claim of working desktop extension loading, playback, discovery or synchronization until implemented and tested. Keep GPL notices and review distribution obligations before release.
+
+## Revised milestone 1: Android visual restyle only
+
+The requested first milestone is Android phone and Android TV design; defer desktop, metadata service integration, Jellyfin and sync. Preserve the existing Android provider SDK and feature flows. The isolated `design-demo` APK provides a native, offline interaction preview with a local fictional catalogue; see its README for build instructions and device acceptance checks. The main app receives initial theme and existing layout refinements, but the complete screen migration and runtime verification remain separate work.
