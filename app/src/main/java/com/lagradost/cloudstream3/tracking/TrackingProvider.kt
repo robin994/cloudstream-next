@@ -33,3 +33,10 @@ data class TrackingEvent(
     val episode: Int?,
     val watchedAtMs: Long,
 )
+
+/** Optional, replaceable title-level preference capability. Null clears a previous opinion. */
+interface TrackingTasteProvider : TrackingProvider {
+    fun rate(profileId: String, media: TrackingTitle, liked: Boolean?): Boolean
+}
+
+data class TrackingTaste(val media: TrackingTitle, val liked: Boolean?, val revision: String)

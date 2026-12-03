@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.appcompat.app.AlertDialog
 import com.lagradost.cloudstream3.ui.catalog.CatalogPlaybackPreferences
+import com.lagradost.cloudstream3.ui.catalog.CatalogPreviewPreferences
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +60,8 @@ object SettingsPlayerScreen : SearchableSettings {
 
         val profile = DataStoreHelper.currentAccount
         var primary by remember(profile) { mutableStateOf(CatalogPlaybackPreferences.primary(profile)) }
+        var previewEnabled by remember(profile) { mutableStateOf(CatalogPreviewPreferences.enabled(profile)) }
+        var previewMuted by remember(profile) { mutableStateOf(CatalogPreviewPreferences.muted(profile)) }
         val automatic = stringResource(R.string.automatic)
         var cacheSize by remember { mutableLongStateOf(0L) }
         var cacheCleared by remember { mutableIntStateOf(0) }
@@ -119,6 +122,16 @@ object SettingsPlayerScreen : SearchableSettings {
                                     }.setNegativeButton(android.R.string.cancel, null).show()
                             }
                         }),
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(R.string.next_preview_enabled),
+                        subtitle = stringResource(if (previewEnabled) R.string.next_preview_on else R.string.next_preview_off),
+                        icon = painterResource(R.drawable.play_arrow_24px),
+                        onClick = { if (DataStoreHelper.currentAccount == profile) { previewEnabled = !previewEnabled; CatalogPreviewPreferences.setEnabled(profile, previewEnabled) } }),
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(R.string.next_preview_audio),
+                        subtitle = stringResource(if (previewMuted) R.string.next_preview_muted else R.string.next_preview_sound),
+                        icon = painterResource(R.drawable.play_arrow_24px),
+                        onClick = { if (DataStoreHelper.currentAccount == profile) { previewMuted = !previewMuted; CatalogPreviewPreferences.setMuted(profile, previewMuted) } }),
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(R.string.source_priority),
                         subtitle = stringResource(R.string.source_priority_help),

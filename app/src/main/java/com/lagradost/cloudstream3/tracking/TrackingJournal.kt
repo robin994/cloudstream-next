@@ -23,8 +23,8 @@ object TrackingJournal {
         TvType.Anime, TvType.OVA -> TrackingKind.ANIME
         else -> null
     }
-    fun remember(profile: String, parentId: Int, response: LoadResponse) {
-        val type = kind(response.type) ?: return
+    fun title(response: LoadResponse): TrackingTitle? {
+        val type = kind(response.type) ?: return null
         // Normalize the upstream cross-service ID map. Never send provider-specific URLs or guessed IDs.
         val ids = readIdFromString(response.syncData[AccountManager.simklApi.idPrefix])
             .mapKeys { it.key.originalName }
@@ -33,7 +33,28 @@ object TrackingJournal {
         for (key in listOf("imdb", "tmdb", "tvdb", "trakt", "anilist", "mal")) {
             response.syncData[key]?.takeIf { it.isNotBlank() && it != "null" }?.let { ids.putIfAbsent(key, it) }
         }
-        setKey("$profile/$MEDIA", parentId.toString(), TrackingTitle(response.name, type, response.year, ids, response.posterUrl))
+        return TrackingTitle(response.name, type, response.year, ids, response.posterUrl)
+    }
+    fun media(profile: String, parentId: Int?): TrackingTitle? = parentId?.let { getKey<TrackingTitle>("$profile/$MEDIA", it.toString()) }
+    fun remember(profile: String, parentId: Int, response: LoadResponse, canonical: TrackingTitle? = null) {
+        val actual = title(response) ?: return
+        val prior = media(profile, parentId)
+        val known = canonical ?: prior
+        val merged = if (known != null && com.lagradost.cloudstream3.ui.catalog.CatalogIdentity.compatible(known.kind, actual.kind) &&
+            known.ids.keys.intersect(actual.ids.keys).none { known.ids[it] != actual.ids[it] })
+            known.copy(year = known.year ?: actual.year, ids = actual.ids + known.ids, posterUrl = actual.posterUrl ?: known.posterUrl) else actual
+        setKey("$profile/$MEDIA", parentId.toString(), merged)
+    }
+    @Synchronized fun markResume(profile: String, card: com.lagradost.cloudstream3.utils.DataStoreHelper.ResumeWatchingResult): TrackingEvent? {
+        val type = kind(card.type) ?: return null
+        val id = card.id ?: return null
+        val known = media(profile, card.parentId) ?: TrackingTitle(card.name, type, null, emptyMap(), card.posterUrl)
+        if (type != TrackingKind.MOVIE && (card.episode == null || card.episode < 1)) return null
+        val key = id.toString()
+        val event = getKey<TrackingEvent>("$profile/$JOURNAL", key) ?: TrackingEvent(key, known,
+            if (type == TrackingKind.MOVIE) null else card.season ?: 1, if (type == TrackingKind.MOVIE) null else card.episode, System.currentTimeMillis())
+        setKey("$profile/$JOURNAL", key, event)
+        return event
     }
     @Synchronized fun completed(profile: String, currentEpisode: Any?, crossedThreshold: Boolean) {
         val episode = currentEpisode as? ResultEpisode

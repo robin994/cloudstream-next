@@ -106,4 +106,21 @@
     <string name="next_catalog_episodes_unavailable">Elenco episodi non disponibile. Seleziona stagione ed episodio manualmente.</string>
     <string name="next_catalog_prev_page">Precedenti</string>
     <string name="next_catalog_next_page">Successivi</string>
+    <string name="next_resume_mark_watched">Segna come visto e rimuovi</string>
+    <string name="next_resume_remove">Rimuovi da Continua a guardare</string>
+    <string name="next_tracking_feedback_synced">Sincronizzato con il tracker</string>
+    <string name="next_tracking_feedback_local">Salvato in locale. Sincronizza quando il tracker è disponibile.</string>
+    <string name="next_tracking_sync_taste">Sincronizza valutazioni</string>
+    <string name="next_taste_like">Mi piace</string>
+    <string name="next_taste_dislike">Non mi piace</string>
+    <string name="next_catalog_pending">In attesa di disponibilità</string>
+    <string name="next_catalog_resume_action">Riprendi</string>
+    <string name="next_catalog_source_selected">Sorgente: %1$s</string>
+    <string name="next_catalog_source_selected_title">Scegli sorgente</string>
+    <string name="next_preview_enabled">Anteprima trailer animata</string>
+    <string name="next_preview_on">Trailer attivo</string>
+    <string name="next_preview_off">Trailer disattivato</string>
+    <string name="next_preview_audio">Audio trailer</string>
+    <string name="next_preview_muted">Senza audio</string>
+    <string name="next_preview_sound">Audio attivo</string>
 </resources>

@@ -41,3 +41,8 @@ data class CatalogInfo(
     val logoUrl: String?,
     val tagline: String?,
 )
+
+/** Only preview metadata; never exposes a full movie or episode as a trailer. */
+interface CatalogTrailerProvider : CatalogProvider {
+    fun trailers(profileId: String, media: TrackingTitle): List<com.lagradost.cloudstream3.TrailerData>
+}

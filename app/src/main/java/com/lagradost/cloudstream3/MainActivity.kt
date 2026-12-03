@@ -218,6 +218,34 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     fun openCatalogDetails(entry: CatalogEntry) {
         navigate(R.id.navigation_catalog_detail, CatalogDetailFragment.arguments(entry))
     }
+    /** Standard movie/series entry points share the new product page, including resume. */
+    fun openSourceDetails(card: com.lagradost.cloudstream3.SearchResponse, autoResume: Boolean = false, alternatives: List<com.lagradost.cloudstream3.SearchResponse> = emptyList()): Boolean {
+        val media = com.lagradost.cloudstream3.ui.catalog.CatalogIdentity.from(card) ?: return false
+        if (card is DataStoreHelper.ResumeWatchingResult && card.isFromDownload) return false
+        val known = (card as? DataStoreHelper.ResumeWatchingResult)?.parentId?.let { com.lagradost.cloudstream3.tracking.TrackingJournal.media(DataStoreHelper.currentAccount, it) }
+        val args = CatalogDetailFragment.arguments(CatalogEntry(known ?: media, null, null, null, null))
+        args.putString("sourceApi", card.apiName); args.putString("sourceUrl", card.url)
+        args.putBoolean("autoResume", autoResume)
+        (card as? DataStoreHelper.ResumeWatchingResult)?.let { resume ->
+            resume.parentId?.let { args.putInt("sourceParent", it) }; resume.id?.let { args.putInt("resumeId", it) }
+            resume.season?.let { args.putInt("resumeSeason", it) }; resume.episode?.let { args.putInt("resumeEpisode", it) }
+        }
+        if (alternatives.size > 1) args.putParcelableArrayList("sourceAlternatives", ArrayList(alternatives.map { item -> Bundle().apply { putString("api", item.apiName); putString("url", item.url) } }.distinctBy { it.getString("api") to it.getString("url") }))
+        navigate(R.id.navigation_catalog_detail, args)
+        return true
+    }
+    fun openSourceUrlDetails(url: String, apiName: String, name: String): Boolean {
+        val api = com.lagradost.cloudstream3.APIHolder.getApiFromNameNull(apiName) ?: return false
+        val kinds = api.supportedTypes.map { com.lagradost.cloudstream3.ui.catalog.CatalogIdentity.kind(it) }
+        // Unknown/advanced media (live TV, custom players, etc.) retain their dedicated upstream path.
+        if (kinds.isEmpty() || kinds.any { it == null }) return false
+        val kind = kinds.filterNotNull().distinct().singleOrNull() ?: com.lagradost.cloudstream3.tracking.TrackingKind.SHOW
+        val media = TrackingTitle(name.ifBlank { getString(R.string.next_tracking_loading) }, kind, null, emptyMap())
+        val args = CatalogDetailFragment.arguments(CatalogEntry(media, null, null, null, null))
+        args.putString("sourceApi", apiName); args.putString("sourceUrl", url); args.putBoolean("sourceKindUnknown", true)
+        navigate(R.id.navigation_catalog_detail, args)
+        return true
+    }
     fun findCatalogTitle(title: TrackingTitle) = openCatalogDetails(CatalogEntry(title, null, null, null, null))
     private val nextExtensionPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) lifecycleScope.launch {
@@ -529,6 +557,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             !listOf(
                 R.id.navigation_results_phone,
                 R.id.navigation_results_tv,
+                R.id.navigation_catalog_detail,
                 R.id.navigation_player
             ).contains(destination.id)
 

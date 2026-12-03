@@ -2,6 +2,8 @@ package dev.cloudstream.next.trakt;
 
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
 import com.lagradost.cloudstream3.tracking.CatalogInfo;
+import com.lagradost.cloudstream3.TrailerData;
+import java.util.Collections;
 import java.net.URLEncoder;
 import com.lagradost.cloudstream3.tracking.CatalogEpisode;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
@@ -167,7 +169,9 @@ final class TraktApi {
         if(id==null || !id.matches("[0-9]+"))return null;
         String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id;
         JSONObject media=api(path+"?extended=full",client,token,null).object();
-        CatalogEntry item=entry(media,target.getKind(),null,null);
+        Long date=target.getKind()==TrackingKind.MOVIE?releaseDay(media.optString("released","")):null;
+        if(target.getKind()!=TrackingKind.MOVIE){long aired=parseTime(media.optString("first_aired",""));if(aired>0)date=aired;}
+        CatalogEntry item=entry(media,target.getKind(),date,null);
         if(item==null || !id.equals(item.getMedia().getIds().get("trakt")))return null;
         List<String> aliases=new ArrayList<>();
         aliases.add(target.getTitle()); aliases.add(item.getMedia().getTitle());
@@ -187,6 +191,22 @@ final class TraktApi {
         if(raw!=null)for(int i=0;i<raw.length();i++) {String genre=raw.optString(i,"");if(!genre.isEmpty())genres.add(genre);}
         int runtime=media.optInt("runtime",0); double rating=media.optDouble("rating",0);
         return new CatalogInfo(item,aliases,translated,description,genres,runtime>0?runtime:null,text(media,"certification"),rating>0&&rating<=10?rating:null,image(media,"clearlogo"),text(media,"tagline"));
+    }
+    List<TrailerData> trailers(String client,String token,TrackingTitle target)throws Exception {
+        List<TrailerData> result=new ArrayList<>();String id=target.getIds().get("trakt");
+        if(id==null||!id.matches("[0-9]+"))return result;
+        String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id+"/videos";
+        JSONArray videos=api(path,client,token,null).array();
+        for(int i=0;i<videos.length()&&result.size()<3;i++) {
+            JSONObject v=videos.optJSONObject(i);if(v==null||!"trailer".equalsIgnoreCase(v.optString("type")))continue;
+            String url=text(v,"url");if(url==null||!url.startsWith("https://"))continue;
+            // Reuse the host's existing trailer support for URLs supplied by the official metadata API.
+            // No new platform-specific extractor, guessed URL, or fallback to full-title media.
+            String file=new URL(url).getPath().toLowerCase(Locale.ROOT);
+            boolean raw=file.endsWith(".mp4")||file.endsWith(".m3u8")||file.endsWith(".mpd")||file.endsWith(".webm");
+            result.add(new TrailerData(url,null,raw,Collections.emptyMap()));
+        }
+        return result;
     }
     List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
         String id=title.getIds().get("trakt");
@@ -238,6 +258,10 @@ final class TraktApi {
         String overview = media.optString("overview", "");
         String backdrop = image(media,"fanart");
         if (backdrop == null) backdrop = image(media,"banner");
+        if(release==null) {
+            if(kind==TrackingKind.MOVIE)release=releaseDay(media.optString("released",""));
+            else {long aired=parseTime(media.optString("first_aired",""));if(aired>0)release=aired;}
+        }
         return new CatalogEntry(title, backdrop, overview.isEmpty() || overview.equals("null") ? null : overview, release, releaseLabel);
     }
     private static List<CatalogEntry> unique(List<CatalogEntry> rows,int limit) {
@@ -321,6 +345,27 @@ final class TraktApi {
         if(season==null||episode==null||season<0||episode<1)return null;
         media.put("seasons",new JSONArray().put(new JSONObject().put("number",season).put("episodes",new JSONArray().put(new JSONObject().put("number",episode).put("watched_at",watched)))));
         return new JSONObject().put("shows",new JSONArray().put(media));
+    }
+    static JSONObject ratingPayload(TrackingTitle media, Boolean liked) throws Exception {
+        JSONObject ids = new JSONObject();
+        for (String key : new String[]{"trakt","imdb","tmdb","tvdb"}) {
+            String value=media.getIds().get(key); if(value==null) continue;
+            if("imdb".equals(key)){if(value.matches("tt[0-9]+"))ids.put(key,value);}
+            else if(value.matches("[0-9]+")){long n=Long.parseLong(value);if(n>0)ids.put(key,n);}
+        }
+        if(ids.length()==0)return null;
+        JSONObject item=new JSONObject().put("ids",ids);
+        if(liked!=null)item.put("rating",liked?10:1);
+        return new JSONObject().put(media.getKind()==TrackingKind.MOVIE?"movies":"shows",new JSONArray().put(item));
+    }
+    boolean rate(String client,String token,TrackingTitle media,Boolean liked)throws Exception {
+        JSONObject payload=ratingPayload(media,liked); if(payload==null)return false;
+        String kind=media.getKind()==TrackingKind.MOVIE?"movies":"shows";
+        JSONObject result=api(liked==null?"/sync/ratings/remove":"/sync/ratings",client,token,payload).object();
+        JSONObject missing=result.optJSONObject("not_found");
+        if(missing!=null && missing.optJSONArray(kind)!=null && missing.optJSONArray(kind).length()>0)return false;
+        JSONObject added=result.optJSONObject(liked==null?"deleted":"added"), existing=result.optJSONObject("existing"), updated=result.optJSONObject("updated");
+        return (added!=null&&added.optInt(kind)>0)||(existing!=null&&existing.optInt(kind)>0)||(updated!=null&&updated.optInt(kind)>0);
     }
     boolean record(String client,String token,TrackingEvent event)throws Exception {
         JSONObject payload=watchPayload(event); if(payload==null)return false;

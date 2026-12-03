@@ -89,4 +89,27 @@ class CatalogFallbackInstrumentedTest {
             editor.commit()
         }
     }
+    @Test fun exactSourcePageKeepsNativeEpisodeIdWithoutAnotherSearch() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val profile = DataStoreHelper.currentAccount
+        val oldApis = APIHolder.apis
+        val name = "Fixture source page"
+        var searches = 0
+        val fixture = object : MainAPI() {
+            override var name = "FixtureExact"
+            override var mainUrl = "https://exact.invalid"
+            override val supportedTypes = setOf(TvType.Movie)
+            override suspend fun search(query: String): List<SearchResponse> { searches++; return emptyList() }
+        }
+        try {
+            APIHolder.apis = atomicListOf<MainAPI>(fixture); APIHolder.apiMap = null
+            val page = fixture.newMovieLoadResponse(name, "https://exact.invalid/title", TvType.Movie, "fixture") { year = 2025 }
+            val target = TrackingTitle(name, TrackingKind.MOVIE, 2025, emptyMap())
+            val resolver = CatalogResolver(context, target, knownPage = page)
+            val result = requireNotNull(resolver.first(CatalogCoordinates()) {})
+            assertEquals(0, searches); assertEquals(page.url, result.second.page.url)
+            assertEquals(result.second.episodes.single().id, CatalogPlaybackGenerator(resolver, result.first, result.second).getId(0))
+        } finally { APIHolder.apis = oldApis; APIHolder.apiMap = null }
+    }
+
 }

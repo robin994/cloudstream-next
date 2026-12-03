@@ -18,6 +18,15 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.PopupMenu
+import com.lagradost.cloudstream3.ui.result.VideoWatchState
+import com.lagradost.cloudstream3.tracking.TrackingJournal
+import com.lagradost.cloudstream3.tracking.TrackingRegistry
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
@@ -72,7 +81,12 @@ class CatalogPage(
     private val heroTitle = label(if (tv) 35f else 25f, Color.WHITE, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     private val heroDescription = label(15f, Color.WHITE).apply { maxLines = if (tv) 3 else 2; ellipsize = TextUtils.TruncateAt.END }
     private val heroOpen = button(R.string.next_catalog_details) { heroItems.getOrNull(heroIndex)?.let(open) }
-    private val heroSave = button(R.string.next_catalog_save) { heroItems.getOrNull(heroIndex)?.let { CatalogStore.toggle(DataStoreHelper.currentAccount, it.media); changed(); renderHero() } }
+    private val heroSave = button(R.string.next_catalog_save) { heroItems.getOrNull(heroIndex)?.let {
+        val profile = DataStoreHelper.currentAccount
+        if (it.releaseAtMs?.let { date -> date > System.currentTimeMillis() } == true) ReleaseReminder.toggle(context, profile, it)
+        else CatalogStore.toggle(profile, it.media)
+        changed(); renderHero()
+    } }
     private var heroItems: List<CatalogEntry> = emptyList()
     private var heroIndex = 0
     private val heroEmpty = label(18f, fg, true)
@@ -132,6 +146,7 @@ class CatalogPage(
         } else {
             buildHero()
             shelf("mine", R.string.next_catalog_my_list)
+            shelf("pending", R.string.next_catalog_pending)
             shelf("resume", R.string.next_catalog_continue)
             shelf("recommended", R.string.next_catalog_recommended)
         }
@@ -199,7 +214,10 @@ class CatalogPage(
         heroRank.text = context.getString(R.string.next_catalog_hero_rank, heroIndex + 1, heroItems.size)
         heroTitle.text = item.media.title
         heroDescription.text = item.overview
-        heroSave.setText(if (CatalogStore.contains(DataStoreHelper.currentAccount, item.media)) R.string.next_catalog_remove else R.string.next_catalog_save)
+        val profile = DataStoreHelper.currentAccount
+        heroSave.setText(if (item.releaseAtMs?.let { it > System.currentTimeMillis() } == true) {
+            if (ReleaseReminder.isSet(profile, item)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder
+        } else if (CatalogStore.contains(profile, item.media)) R.string.next_catalog_remove else R.string.next_catalog_save)
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
     }
     private inner class Shelf(title: Int, private val upcoming: Boolean) {
@@ -255,9 +273,11 @@ class CatalogPage(
                 val entry = catalog.firstOrNull { CatalogIdentity.same(it.media, title) } ?: CatalogEntry(title, null, null, null, null)
                 add(CatalogCard(entry))
             }
-            state.bookmarks.forEach { add(CatalogCard(null, it)) }
-            remote.forEach { add(CatalogCard(it)) }
+            state.bookmarks.filterNot { card -> CatalogIdentity.from(card)?.let { CatalogStore.isPending(state.profile, it) } == true }.forEach { add(CatalogCard(null, it)) }
+            remote.filterNot { CatalogStore.isPending(state.profile, it.media) }.forEach { add(CatalogCard(it)) }
             rows["mine"]?.bind(mine, R.string.next_catalog_list_empty)
+            val pending = CatalogStore.pending(state.profile).map { title -> CatalogCard(catalog.firstOrNull { CatalogIdentity.same(it.media, title) } ?: CatalogEntry(title, null, null, null, null)) }
+            rows["pending"]?.let { shelf -> shelf.bind(pending, R.string.next_catalog_no_titles); shelf.heading.isVisible = pending.isNotEmpty(); shelf.empty.isVisible = false }
             rows["resume"]?.bind(state.resume.map { CatalogCard(null, it, true) }, R.string.next_catalog_resume_empty)
             rows["recommended"]?.bind(entries(CatalogSection.RECOMMENDED), messageFor(CatalogSection.RECOMMENDED))
         }
@@ -269,21 +289,52 @@ class CatalogPage(
     private fun options(entry: CatalogEntry, upcoming: Boolean) {
         val profile = DataStoreHelper.currentAccount
         val saved = CatalogStore.contains(profile, entry.media)
-        val actions = mutableListOf(context.getString(R.string.next_catalog_details), context.getString(if (saved) R.string.next_catalog_remove else R.string.next_catalog_save))
-        val canRemind = upcoming && entry.releaseAtMs?.let { it > System.currentTimeMillis() } == true
-        if (canRemind) actions.add(context.getString(if (ReleaseReminder.isSet(profile, entry)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder))
+        val canRemind = entry.releaseAtMs?.let { it > System.currentTimeMillis() } == true
+        val action = if (canRemind) {
+            if (ReleaseReminder.isSet(profile, entry)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder
+        } else if (saved) R.string.next_catalog_remove else R.string.next_catalog_save
+        val actions = arrayOf(context.getString(R.string.next_catalog_details), context.getString(action))
         AlertDialog.Builder(context).setTitle(entry.media.title + (entry.releaseLabel?.let { " · $it" } ?: ""))
-            .setItems(actions.toTypedArray()) { _, which ->
+            .setItems(actions) { _, which ->
                 if (DataStoreHelper.currentAccount != profile) return@setItems
-                when (which) {
-                    0 -> open(entry)
-                    1 -> { CatalogStore.toggle(profile, entry.media); changed() }
-                    2 -> {
-                        val result = ReleaseReminder.toggle(context, profile, entry)
-                        Toast.makeText(context, when (result) { true -> R.string.next_catalog_reminder_set; false -> R.string.next_catalog_reminder_cancelled; null -> R.string.next_catalog_reminder_unavailable }, Toast.LENGTH_LONG).show()
+                if (which == 0) open(entry)
+                else if (canRemind) {
+                    val result = ReleaseReminder.toggle(context, profile, entry)
+                    Toast.makeText(context, when (result) { true -> R.string.next_catalog_reminder_set; false -> R.string.next_catalog_reminder_cancelled; null -> R.string.next_catalog_reminder_unavailable }, Toast.LENGTH_LONG).show()
+                    changed()
+                } else { CatalogStore.toggle(profile, entry.media); changed() }
+            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+    private fun resumeOptions(anchor: View, card: DataStoreHelper.ResumeWatchingResult) {
+        val profile = DataStoreHelper.currentAccount
+        PopupMenu(context, anchor).apply {
+            menu.add(0, 1, 0, R.string.next_resume_mark_watched)
+            menu.add(0, 2, 1, R.string.next_resume_remove)
+            setOnMenuItemClickListener { item ->
+                if (DataStoreHelper.currentAccount != profile || card.parentId == null) return@setOnMenuItemClickListener false
+                if (item.itemId == 1) {
+                    val event = TrackingJournal.markResume(profile, card)
+                    DataStoreHelper.setVideoWatchState(card.id, VideoWatchState.Watched)
+                    card.watchPos?.duration?.takeIf { it >= 30_000 }?.let { DataStoreHelper.setViewPos(card.id, it, it) }
+                    val provider = TrackingRegistry.active(profile)
+                    if (event != null && provider != null) {
+                        val identity = TrackingRegistry.identity(profile)
+                        findViewTreeLifecycleOwner()?.lifecycleScope?.launch {
+                            val synced = withContext(Dispatchers.IO) {
+                                if (TrackingRegistry.active(profile) !== provider || DataStoreHelper.currentAccount != profile) false
+                                else if (TrackingJournal.pending(profile, provider).none { it.id == event.id && it.watchedAtMs == event.watchedAtMs }) true
+                                else runCatching { provider.record(identity, event) }.getOrDefault(false).also { if (it) TrackingJournal.acknowledge(profile, provider, event) }
+                            }
+                            if (DataStoreHelper.currentAccount == profile) Toast.makeText(context, if (synced) R.string.next_tracking_feedback_synced else R.string.next_tracking_feedback_local, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
-            }.setNegativeButton(android.R.string.cancel, null).show()
+                DataStoreHelper.removeLastWatched(card.parentId)
+                changed()
+                true
+            }
+            show()
+        }
     }
     private inner class CardAdapter(private val upcoming: Boolean) : ListAdapter<CatalogCard, CardHolder>(object : DiffUtil.ItemCallback<CatalogCard>() {
         override fun areItemsTheSame(a: CatalogCard, b: CatalogCard) = a.key == b.key
@@ -322,7 +373,11 @@ class CatalogPage(
             holder.itemView.setOnClickListener {
                 card.local?.let { openLocal(it, card.resume) } ?: card.entry?.let(open)
             }
-            holder.itemView.setOnLongClickListener { card.entry?.let { options(it, upcoming); true } ?: false }
+            holder.itemView.setOnLongClickListener {
+                val resume = card.local as? DataStoreHelper.ResumeWatchingResult
+                if (card.resume && resume != null) { resumeOptions(holder.itemView, resume); true }
+                else card.entry?.let { options(it, upcoming); true } ?: false
+            }
         }
         override fun onViewRecycled(holder: CardHolder) { holder.image.loadImage(null as String?); super.onViewRecycled(holder) }
     }

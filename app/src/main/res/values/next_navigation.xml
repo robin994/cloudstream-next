@@ -131,4 +131,21 @@
     <string name="next_catalog_episodes_unavailable">Episode metadata unavailable. Choose season and episode manually.</string>
     <string name="next_catalog_prev_page">Previous</string>
     <string name="next_catalog_next_page">Next</string>
+    <string name="next_resume_mark_watched">Mark watched and remove</string>
+    <string name="next_resume_remove">Remove from Continue watching</string>
+    <string name="next_tracking_feedback_synced">Synced with tracking service</string>
+    <string name="next_tracking_feedback_local">Saved locally. Sync when the tracking service is available.</string>
+    <string name="next_tracking_sync_taste">Sync title ratings</string>
+    <string name="next_taste_like">Like</string>
+    <string name="next_taste_dislike">Dislike</string>
+    <string name="next_catalog_pending">Awaiting availability</string>
+    <string name="next_catalog_resume_action">Resume</string>
+    <string name="next_catalog_source_selected">Source: %1$s</string>
+    <string name="next_catalog_source_selected_title">Choose source</string>
+    <string name="next_preview_enabled">Animated trailer preview</string>
+    <string name="next_preview_on">Trailer on</string>
+    <string name="next_preview_off">Trailer off</string>
+    <string name="next_preview_audio">Trailer audio</string>
+    <string name="next_preview_muted">Muted</string>
+    <string name="next_preview_sound">Sound on</string>
 </resources>

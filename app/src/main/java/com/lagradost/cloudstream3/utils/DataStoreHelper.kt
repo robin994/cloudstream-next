@@ -712,6 +712,10 @@ object DataStoreHelper {
     fun setViewPosAndResume(id: Int?, position: Long, duration: Long, currentEpisode: Any?, nextEpisode: Any?) {
         val previous = getViewPos(id)
         setViewPos(id, position, duration)
+        if (position >= 1000 && duration >= 30_000 && (previous?.position ?: 0L) < 1000) {
+            val parent = (currentEpisode as? ResultEpisode)?.parentId ?: (currentEpisode as? ExtractorUri)?.parentId
+            runCatching { com.lagradost.cloudstream3.tracking.TrackingJournal.media(currentAccount, parent)?.let { com.lagradost.cloudstream3.ui.catalog.CatalogStore.confirmPlayback(currentAccount, it) } }
+        }
         if (duration >= 30_000 && position * 100L / duration >= NEXT_WATCH_EPISODE_PERCENTAGE) {
             val crossed = previous == null || previous.duration <= 0 || previous.position * 100L / previous.duration < NEXT_WATCH_EPISODE_PERCENTAGE
             runCatching { com.lagradost.cloudstream3.tracking.TrackingJournal.completed(currentAccount, currentEpisode, crossed) }

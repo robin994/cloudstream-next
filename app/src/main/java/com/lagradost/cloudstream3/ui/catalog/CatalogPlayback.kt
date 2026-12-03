@@ -127,17 +127,18 @@ object CatalogPlaybackMatch {
 }
 
 /** Search/load happens only as part of Play. A successful response is retained for this playback session. */
-class CatalogResolver(context: Context, val target: TrackingTitle, private val aliases: List<String> = emptyList()) {
+class CatalogResolver(context: Context, val target: TrackingTitle, private val aliases: List<String> = emptyList(), private val knownPage: LoadResponse? = null) {
     private val profile = DataStoreHelper.currentAccount
     private val identity = TrackingRegistry.identity(profile)
     private val context = context.applicationContext
-    private val eligible = CatalogPlaybackPreferences.eligible(context).filter { api -> api.supportedTypes.any { CatalogIdentity.compatible(target.kind, CatalogIdentity.kind(it)) } }
-    val names = CatalogPlaybackPreferences.order(eligible.map { it.name }, CatalogPlaybackPreferences.primary(profile), DataStoreHelper.pinnedProviders.reversedArray().toList())
+    private val eligible = (CatalogPlaybackPreferences.eligible(context) + listOfNotNull(knownPage?.apiName?.let(APIHolder::getApiFromNameNull)))
+        .distinctBy { it.name }.filter { api -> api.supportedTypes.any { CatalogIdentity.compatible(target.kind, CatalogIdentity.kind(it)) } || api.name == knownPage?.apiName }
+    val names = CatalogPlaybackPreferences.order(eligible.map { it.name }, knownPage?.apiName ?: CatalogPlaybackPreferences.primary(profile), DataStoreHelper.pinnedProviders.reversedArray().toList())
     private val audio = context.getApiDubstatusSettings()
-    private val pages = mutableMapOf<String, LoadResponse>()
+    private val pages = mutableMapOf<String, LoadResponse>().apply { knownPage?.takeUnless { it.comingSoon }?.let { put(it.apiName, it) } }
     fun active(): Boolean = DataStoreHelper.currentAccount == profile && getKey<String>("$profile/next_tracking_identity") == identity
     private fun available(name: String): MainAPI? = APIHolder.getApiFromNameNull(name)?.takeIf { api ->
-        active() && eligible.any { it === api } && CatalogPlaybackPreferences.eligible(context).any { it === api }
+        active() && eligible.any { it === api } && (api.name == knownPage?.apiName || CatalogPlaybackPreferences.eligible(context).any { it === api })
     }
     suspend fun resolve(index: Int, coordinates: CatalogCoordinates): CatalogResolved? {
         currentCoroutineContext().ensureActive()

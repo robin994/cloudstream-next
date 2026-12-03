@@ -551,8 +551,9 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         val masterAdapter = SearchGridAdapter(binding.searchMasterRecycler, { group, callback ->
             submittedQuery?.let(searchViewModel::rememberQuery)
             if (callback.action == SEARCH_ACTION_LOAD && group.items.size > 1) {
-                activity?.navigate(if (isTv) R.id.global_to_navigation_results_tv else R.id.global_to_navigation_results_phone,
-                    ResultFragment.groupedInstance(group))
+                if ((activity as? MainActivity)?.openSourceDetails(group.primary, alternatives = group.items) != true) {
+                    activity?.navigate(if (isTv) R.id.global_to_navigation_results_tv else R.id.global_to_navigation_results_phone, ResultFragment.groupedInstance(group))
+                }
             } else SearchHelper.handleSearchClickCallback(callback)
         }, { provider ->
             val adapter = binding.searchMasterRecycler.adapter as? SearchGridAdapter

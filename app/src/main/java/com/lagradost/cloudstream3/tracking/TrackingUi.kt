@@ -38,12 +38,17 @@ class TrackingUi(private val activity: FragmentActivity, private val importExten
         val connected = runCatching { provider.isConnected(identity) }.getOrDefault(false)
         val entries = mutableListOf(text(R.string.next_tracking_configure))
         if (connected) entries.addAll(listOf(text(R.string.next_tracking_select), text(R.string.next_tracking_sync), text(R.string.next_tracking_history)))
+        if (connected && provider is TrackingTasteProvider) entries.add(text(R.string.next_tracking_sync_taste))
         AlertDialog.Builder(activity).setTitle(provider.name).setItems(entries.toTypedArray()) { _, index ->
             if (DataStoreHelper.currentAccount != profile || TrackingRegistry.providers.get(provider.id) !== provider) return@setItems
             when (index) {
                 0 -> runCatching { provider.configure(activity, identity, Runnable { TrackingRegistry.providers.changed() }) }.onFailure { message(provider.name, text(R.string.next_tracking_error)) }
                 1 -> TrackingRegistry.select(profile, provider.id)
                 2 -> confirmSync(profile, provider)
+                4 -> if (provider is TrackingTasteProvider && TrackingRegistry.active(profile) === provider) activity.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { TasteJournal.sync(profile, provider, identity) }
+                    if (DataStoreHelper.currentAccount == profile) message(provider.name, activity.getString(R.string.next_tracking_sync_result, result.first, result.second))
+                }
                 3 -> runWithProvider(profile, provider, { provider.history(identity, 30) }) { history ->
                     message(provider.name, history.joinToString("\n") { it.media.title + (it.episode?.let { episode -> " · $episode" } ?: "") }.ifBlank { text(R.string.next_tracking_empty) })
                 }

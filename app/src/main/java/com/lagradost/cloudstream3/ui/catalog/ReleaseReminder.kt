@@ -34,9 +34,11 @@ object ReleaseReminder {
         val date = entry.releaseAtMs ?: return null
         val key = key(profile, entry)
         val work = WorkManager.getInstance(context)
+        if (date <= System.currentTimeMillis()) return null
         if (isSet(profile, entry)) {
             setKey(path(profile, key), false)
             work.cancelUniqueWork(key)
+            if (CatalogStore.isPending(profile, entry.media)) CatalogStore.remove(profile, entry.media)
             return false
         }
         if (date <= System.currentTimeMillis() || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return null
@@ -45,6 +47,7 @@ object ReleaseReminder {
             .setInputData(workDataOf("profile" to profile, "identity" to TrackingRegistry.identity(profile), "key" to key, "title" to entry.media.title.take(300)))
             .build()
         setKey(path(profile, key), true)
+        CatalogStore.reserve(profile, entry.media)
         work.enqueueUniqueWork(key, ExistingWorkPolicy.REPLACE, request)
         return true
     }

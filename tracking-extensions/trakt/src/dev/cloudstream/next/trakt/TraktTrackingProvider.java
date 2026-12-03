@@ -12,6 +12,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider;
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider;
+import com.lagradost.cloudstream3.tracking.TrackingTasteProvider;
+import com.lagradost.cloudstream3.tracking.CatalogTrailerProvider;
+import com.lagradost.cloudstream3.TrailerData;
 import com.lagradost.cloudstream3.tracking.CatalogInfo;
 import com.lagradost.cloudstream3.tracking.CatalogEpisode;
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
@@ -24,7 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMetadataProvider {
+final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMetadataProvider, TrackingTasteProvider, CatalogTrailerProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -46,6 +49,7 @@ final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMeta
         if(reply.code==400||reply.code==401){try{if("invalid_grant".equals(reply.object().optString("error")))session.clear(profile);}catch(Exception ignored){}}
         token=reply.success().object();check();session.save(profile,client,token);return token.getString("access_token");
     }
+    @Override public List<TrailerData> trailers(String profile,TrackingTitle media){try{check();return api.trailers(session.client(profile),null,media);}catch(Exception e){throw new IllegalStateException("Trakt trailer unavailable",e);}}
     @Override public List<CatalogEntry> search(String profile,String query,int limit){
         try {check();return api.search(session.client(profile),null,query,limit);}
         catch(Exception e){throw new IllegalStateException("Trakt catalog search unavailable",e);}
@@ -64,6 +68,7 @@ final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMeta
     }
     @Override public List<TrackingTitle> recommendations(String profile,int limit){try{String token=access(profile);return api.recommendations(session.client(profile),token,limit);}catch(Exception e){throw new IllegalStateException("Trakt recommendations unavailable");}}
     @Override public List<TrackingEvent> history(String profile,int limit){try{String token=access(profile);return api.history(session.client(profile),token,limit);}catch(Exception e){throw new IllegalStateException("Trakt history unavailable");}}
+    @Override public boolean rate(String profile,TrackingTitle title,Boolean liked){try{if(TraktApi.ratingPayload(title,liked)==null)return false;return api.rate(session.client(profile),access(profile),title,liked);}catch(Exception e){throw new IllegalStateException("Trakt rating unavailable",e);}}
     @Override public boolean record(String profile,TrackingEvent event){try{if(TraktApi.watchPayload(event)==null)return false;String token=access(profile);return api.record(session.client(profile),token,event);}catch(Exception e){throw new IllegalStateException("Trakt sync unavailable");}}
     private boolean alive(Context ctx){return !closed&&(!(ctx instanceof Activity)||(!((Activity)ctx).isFinishing()&&!((Activity)ctx).isDestroyed()));}
     private void show(Context ctx,String title,String message){if(alive(ctx))new AlertDialog.Builder(ctx).setTitle(title).setMessage(message).setPositiveButton(android.R.string.ok,null).show();}

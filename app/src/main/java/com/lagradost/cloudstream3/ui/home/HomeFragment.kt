@@ -699,7 +699,9 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             refresh = { catalogue.refresh(force = true) },
             manage = { (activity as? MainActivity)?.openTrackingServices() },
             open = { (activity as? MainActivity)?.openCatalogDetails(it) },
-            openLocal = { card, resume -> handleSearchClickCallback(SearchClickCallback(if (resume) SEARCH_ACTION_PLAY_FILE else SEARCH_ACTION_LOAD, cataloguePage ?: binding.root, -1, card)) },
+            openLocal = { card, resume ->
+                if ((activity as? MainActivity)?.openSourceDetails(card, resume) != true) handleSearchClickCallback(SearchClickCallback(if (resume) SEARCH_ACTION_PLAY_FILE else SEARCH_ACTION_LOAD, cataloguePage ?: binding.root, -1, card))
+            },
             changed = { catalogue.refreshLocal() })
         cataloguePage = personalPage
         root.addView(personalPage, FrameLayout.LayoutParams(-1, -1))

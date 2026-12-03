@@ -735,7 +735,7 @@ object AppContextUtils {
         }
 
         this.runOnUiThread {
-            // viewModelStore.clear()
+            if (startAction == 0 && this is com.lagradost.cloudstream3.MainActivity && openSourceUrlDetails(url, apiName, name)) return@runOnUiThread
             this.navigate(
                 getResultsId(),
                 ResultFragment.newInstance(url, apiName, name, startAction, startValue)
@@ -757,7 +757,7 @@ object AppContextUtils {
         startValue: Int? = null,
     ) {
         this?.runOnUiThread {
-            // viewModelStore.clear()
+            if (this is com.lagradost.cloudstream3.MainActivity && (startAction == 0 || card is com.lagradost.cloudstream3.utils.DataStoreHelper.ResumeWatchingResult && startAction == com.lagradost.cloudstream3.ui.result.START_ACTION_LOAD_EP) && openSourceDetails(card, startAction != 0)) return@runOnUiThread
             this.navigate(
                 getResultsId(),
                 ResultFragment.newInstance(card, startAction, startValue)
