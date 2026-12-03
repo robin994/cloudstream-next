@@ -10,7 +10,9 @@ import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import com.lagradost.cloudstream3.tracking.TrackingProvider;
+import com.lagradost.cloudstream3.tracking.CatalogProvider;
+import com.lagradost.cloudstream3.tracking.CatalogEntry;
+import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingTitle;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
 import org.json.JSONObject;
@@ -19,7 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements TrackingProvider {
+final class TraktTrackingProvider implements CatalogProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -40,6 +42,10 @@ final class TraktTrackingProvider implements TrackingProvider {
         TraktApi.Reply reply=api.auth("/oauth/token",client,request);
         if(reply.code==400||reply.code==401){try{if("invalid_grant".equals(reply.object().optString("error")))session.clear(profile);}catch(Exception ignored){}}
         token=reply.success().object();check();session.save(profile,client,token);return token.getString("access_token");
+    }
+    @Override public List<CatalogEntry> catalog(String profile,CatalogSection section,int limit){
+        try {String token=access(profile);return api.catalog(session.client(profile),token,section,limit);}
+        catch(Exception e){throw new IllegalStateException("Trakt catalog unavailable",e);}
     }
     @Override public List<TrackingTitle> recommendations(String profile,int limit){try{String token=access(profile);return api.recommendations(session.client(profile),token,limit);}catch(Exception e){throw new IllegalStateException("Trakt recommendations unavailable");}}
     @Override public List<TrackingEvent> history(String profile,int limit){try{String token=access(profile);return api.history(session.client(profile),token,limit);}catch(Exception e){throw new IllegalStateException("Trakt history unavailable");}}

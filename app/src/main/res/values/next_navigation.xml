@@ -74,4 +74,37 @@
     <string name="next_play_source_mismatch">The chosen source could not match this title or episode. Check the title and select the episode manually.</string>
     <string name="next_play_source_missing">This source is no longer available.</string>
     <plurals name="next_search_source_count"><item quantity="one">%d source</item><item quantity="other">%d sources</item></plurals>
+    <item type="id" name="next_nav_discover" />
+    <item type="id" name="next_browse_sources" />
+    <item type="id" name="next_catalog_page" />
+    <string name="next_catalog_discover">Discover</string>
+    <string name="next_catalog_sources">Sources</string>
+    <string name="next_catalog_my_list">My list</string>
+    <string name="next_catalog_continue">Continue watching</string>
+    <string name="next_catalog_recommended">Recommended for you</string>
+    <string name="next_catalog_upcoming">Upcoming releases</string>
+    <string name="next_catalog_popular">Popular</string>
+    <string name="next_catalog_trending">Trending now</string>
+    <string name="next_catalog_anticipated">Most anticipated</string>
+    <string name="next_catalog_find">Find where to watch</string>
+    <string name="next_catalog_save">Add to my list</string>
+    <string name="next_catalog_remove">Remove from local list</string>
+    <string name="next_catalog_prev">Previous trending title</string>
+    <string name="next_catalog_next">Next trending title</string>
+    <string name="next_catalog_refresh">Refresh</string>
+    <string name="next_catalog_hero_rank">Trending · %1$d of %2$d</string>
+    <string name="next_catalog_unavailable">Service unavailable. Try refreshing later.</string>
+    <string name="next_catalog_connect">Connect a catalog extension to see these titles.</string>
+    <string name="next_catalog_no_titles">No titles returned for this section.</string>
+    <string name="next_catalog_data_from">Catalog: %1$s · availability checked on selection</string>
+    <string name="next_catalog_local_only">Local library · connect a catalog service for discovery</string>
+    <string name="next_catalog_list_empty">Save a title or add it to your watchlist.</string>
+    <string name="next_catalog_resume_empty">Titles you start watching will appear here.</string>
+    <string name="next_catalog_cancel_reminder">Cancel release reminder</string>
+    <string name="next_catalog_reminder">Remind me when released</string>
+    <string name="next_catalog_reminder_set">Reminder scheduled for the listed release date. Availability is not guaranteed.</string>
+    <string name="next_catalog_reminder_cancelled">Reminder cancelled</string>
+    <string name="next_catalog_reminder_unavailable">Cannot schedule. Check the release date and notification permissions.</string>
+    <string name="next_catalog_release_notice">Scheduled release reminder</string>
+    <string name="next_catalog_no_match">No matching title found in loaded results. Try a different title or load more results.</string>
 </resources>

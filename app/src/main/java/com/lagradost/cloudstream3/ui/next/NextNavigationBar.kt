@@ -26,6 +26,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         val navigation = listOf(
             Triple(R.id.next_nav_search, R.id.navigation_search, R.string.title_search),
             Triple(R.id.next_nav_home, R.id.navigation_home, R.string.title_home),
+            Triple(R.id.next_nav_discover, R.id.navigation_discover, R.string.next_catalog_discover),
             Triple(R.id.next_nav_library, R.id.navigation_library, R.string.library),
             Triple(R.id.next_nav_downloads, R.id.navigation_downloads, R.string.title_downloads),
             Triple(R.id.next_nav_settings, R.id.navigation_settings, R.string.title_settings)
@@ -53,7 +54,8 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     var onProfile: () -> Unit = {}
     var onFilter: (BrowseFilter) -> Unit = {}
     var onRecommendations: () -> Unit = {}
-    private var hasRecommendations = false
+    var onBrowseSources: () -> Unit = {}
+    private var personalHome = true
     private var selected = R.id.navigation_home
     private var filter = BrowseFilter()
     private var sourceName: String? = null
@@ -69,6 +71,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     private val actions = pill(R.id.next_source_actions, R.string.next_source_actions) { onActions(it) }
     private val profile = pill(R.id.next_profile, R.string.account) { onProfile() }
     private val recommendations = pill(R.id.next_recommendations, R.string.next_tracking_for_you) { onRecommendations() }
+    private val browseSources = pill(R.id.next_browse_sources, R.string.next_catalog_sources) { onBrowseSources() }
     private val notice = TextView(context)
     private val brand = TextView(context).apply {
         text = "NEXT"
@@ -122,6 +125,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         controls.addView(profile)
         categoryRow.addView(audioRow)
         categoryRow.addView(recommendations, 0)
+        categoryRow.addView(browseSources, 1)
         notice.apply {
             text = context.getString(R.string.next_filtered_empty)
             textSize = 13f
@@ -205,7 +209,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     fun selectDestination(destination: Int) { selected = destination; render() }
     fun setSource(name: String?, types: Set<TvType>) { sourceName = name; sourceTypes = types; render() }
     fun setFilter(value: BrowseFilter) { filter = value; render() }
-    fun setRecommendationsAvailable(value: Boolean) { hasRecommendations = value; render() }
+    fun setPersonalHome(value: Boolean) { personalHome = value; render() }
     fun setHomeEmpty(value: Boolean) { homeEmpty = value; render() }
     fun focusSelected(): Boolean = tabs[tabId(selected)]?.requestFocus() == true
     fun ownsFocus(view: View?): Boolean {
@@ -214,18 +218,22 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         return false
     }
     private fun render() {
-        val browse = selected == R.id.navigation_home
+        val home = selected == R.id.navigation_home
+        val browse = home && !personalHome
         val available = BrowseCategory.available(sourceTypes)
-        categoryPills.forEach { (category, view) -> view.isVisible = category in available }
-        recommendations.isVisible = browse && hasRecommendations
-        categoryScroll.isVisible = browse && (available.isNotEmpty() || hasRecommendations)
+        categoryPills.forEach { (category, view) -> view.isVisible = browse && category in available }
+        recommendations.isVisible = home
+        browseSources.isVisible = home
+        recommendations.isSelected = personalHome
+        browseSources.isSelected = !personalHome
+        categoryScroll.isVisible = home
         source.isVisible = browse
         actions.isVisible = selected == R.id.navigation_home
         source.text = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources) + " \u2304"
             else (sourceName ?: context.getString(R.string.next_select_source)) + " \u2304"
         source.contentDescription = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources)
             else context.getString(R.string.next_source_label) + ": " + (sourceName ?: context.getString(R.string.none))
-        notice.isVisible = selected == R.id.navigation_home && homeEmpty && filter.category != BrowseCategory.ALL
+        notice.isVisible = browse && homeEmpty && filter.category != BrowseCategory.ALL
         audioRow.isVisible = browse && filter.category == BrowseCategory.ANIME && BrowseCategory.ANIME in available
         navigation.forEach { (id, dest, _) -> tabs[id]?.isSelected = dest == selected }
         categoryPills.forEach { (c, v) -> v.isSelected = c == filter.category }
@@ -234,11 +242,11 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         val upper = tabs.values.toList() + listOf(source, actions, profile).filter { it.isVisible }
         linkHorizontal(if (wide == true) upper else tabs.values.toList())
         if (wide != true) linkHorizontal(listOf(source, actions, profile).filter { it.isVisible })
-        val lower = listOf(recommendations).filter { it.isVisible } + categoryPills.values.filter { it.isVisible } + if (audioRow.isVisible) audioPills.values.toList() else emptyList()
+        val lower = listOf(recommendations, browseSources).filter { it.isVisible } + categoryPills.values.filter { it.isVisible } + if (audioRow.isVisible) audioPills.values.toList() else emptyList()
         linkHorizontal(lower)
-        tabs.values.forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.takeIf { it.isVisible }?.id ?: lower.firstOrNull()?.id ?: View.NO_ID else View.NO_ID }
+        tabs.values.forEach { it.nextFocusDownId = if (home) (if (personalHome) recommendations.id else browseSources.id) else View.NO_ID }
         lower.forEach { it.nextFocusUpId = tabId(selected); it.nextFocusDownId = View.NO_ID }
-        listOf(source, actions, profile).forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.takeIf { it.isVisible }?.id ?: lower.firstOrNull()?.id ?: View.NO_ID else View.NO_ID }
+        listOf(source, actions, profile).forEach { it.nextFocusDownId = if (home) (if (personalHome) recommendations.id else browseSources.id) else View.NO_ID }
     }
     private fun linkHorizontal(items: List<View>) {
         items.forEachIndexed { index, v ->

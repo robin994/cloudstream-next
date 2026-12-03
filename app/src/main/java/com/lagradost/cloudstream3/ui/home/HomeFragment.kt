@@ -12,6 +12,14 @@ import android.view.ViewGroup
 import android.widget.AbsListView
 import android.widget.ArrayAdapter
 import android.widget.ImageView
+import android.widget.FrameLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.ui.catalog.CatalogViewModel
+import com.lagradost.cloudstream3.ui.catalog.CatalogPage
+import com.lagradost.cloudstream3.tracking.TrackingRegistry
+import com.lagradost.cloudstream3.ui.search.SearchClickCallback
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
@@ -554,6 +562,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
     }
 
     private val homeViewModel: HomeViewModel by activityViewModels()
+    private val catalogue: CatalogViewModel by activityViewModels()
+    private var cataloguePage: CatalogPage? = null
     private val accountViewModel: AccountViewModel by activityViewModels()
 
     fun addMovies(cards: List<SearchResponse>) {
@@ -613,7 +623,13 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         return super.onCreateView(inflater, container, savedInstanceState)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (catalogue.personal.value == true) catalogue.refresh()
+    }
+
     override fun onDestroyView() {
+        cataloguePage = null
         (activity as? ComponentActivity)?.detachBackPressedCallback("HomeFragment_BackPress")
         bottomSheetDialog?.ownHide()
         super.onDestroyView()
@@ -673,6 +689,31 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
 
     @SuppressLint("SetTextI18n")
     override fun onBindingCreated(binding: FragmentHomeBinding) {
+        val root = binding.root as FrameLayout
+        val original = FrameLayout(requireContext())
+        // Move the existing real provider UI as a unit: bindings and callbacks remain unchanged.
+        val originalChildren = (0 until root.childCount).map(root::getChildAt)
+        originalChildren.forEach { child -> val params = child.layoutParams; root.removeView(child); original.addView(child, params) }
+        root.addView(original, FrameLayout.LayoutParams(-1, -1))
+        val personalPage = CatalogPage(requireContext(), discover = false, tv = isLayout(TV or EMULATOR),
+            refresh = { catalogue.refresh(force = true) },
+            manage = { (activity as? MainActivity)?.openTrackingServices() },
+            open = { (activity as? MainActivity)?.findCatalogTitle(it) },
+            openLocal = { card, resume -> handleSearchClickCallback(SearchClickCallback(if (resume) SEARCH_ACTION_PLAY_FILE else SEARCH_ACTION_LOAD, cataloguePage ?: binding.root, -1, card)) },
+            changed = { catalogue.refreshLocal() })
+        cataloguePage = personalPage
+        root.addView(personalPage, FrameLayout.LayoutParams(-1, -1))
+        catalogue.personal.observe(viewLifecycleOwner) { personal ->
+            original.isVisible = !personal
+            personalPage.isVisible = personal
+            if (personal) catalogue.refresh()
+        }
+        catalogue.state.observe(viewLifecycleOwner) { personalPage.render(it) }
+        homeViewModel.resumeWatching.observe(viewLifecycleOwner) { if (catalogue.personal.value == true) catalogue.refreshLocal() }
+        homeViewModel.bookmarks.observe(viewLifecycleOwner) { if (catalogue.personal.value == true) catalogue.refreshLocal() }
+        viewLifecycleOwner.lifecycleScope.launch {
+            TrackingRegistry.providers.revision.collect { if (catalogue.personal.value == true) catalogue.refresh() }
+        }
         context?.let { HomeChildItemAdapter.updatePosterSize(it) }
         (activity as? ComponentActivity)?.attachBackPressedCallback("HomeFragment_BackPress") {
             handleTvBackPress(this)
@@ -956,6 +997,19 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             return
         }
         val currentFocus = activity?.currentFocus ?: run {
+            helper.runDefault()
+            return
+        }
+        if (catalogue.personal.value == true) {
+            var ancestor = currentFocus.parent
+            while (ancestor != null) {
+                if (ancestor === cataloguePage) {
+                    cataloguePage?.smoothScrollTo(0, 0)
+                    activity?.findViewById<View>(R.id.next_recommendations)?.requestFocus()
+                    return
+                }
+                ancestor = ancestor.parent
+            }
             helper.runDefault()
             return
         }

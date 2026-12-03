@@ -1,5 +1,7 @@
 package dev.cloudstream.next.trakt;
 
+import com.lagradost.cloudstream3.tracking.CatalogEntry;
+import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
 import com.lagradost.cloudstream3.tracking.TrackingKind;
 import com.lagradost.cloudstream3.tracking.TrackingTitle;
@@ -12,6 +14,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -37,7 +42,13 @@ final class TraktApi {
     TraktApi() { this(TraktApi::http); }
     TraktApi(Transport transport) { this.transport = transport; }
     Reply auth(String path, String clientId, JSONObject data) throws Exception { return transport.call(true, path, clientId, null, data); }
-    private Reply api(String path, String clientId, String token, JSONObject data) throws Exception { return transport.call(false, path, clientId, token, data).success(); }
+    private volatile long retryUntil;
+    private Reply api(String path, String clientId, String token, JSONObject data) throws Exception {
+        if (System.currentTimeMillis() < retryUntil) throw new IllegalStateException("Trakt rate limited");
+        Reply reply = transport.call(false, path, clientId, token, data);
+        if (reply.code == 429) retryUntil = System.currentTimeMillis() + 1000L * Math.max(60, Math.min(86400, reply.retryAfter));
+        return reply.success();
+    }
     private static Reply http(boolean auth, String path, String clientId, String token, JSONObject data) throws Exception {
         if (!path.startsWith("/") || path.startsWith("//")) throw new IllegalArgumentException("Invalid API path");
         HttpURLConnection conn = (HttpURLConnection)new URL((auth ? AUTH : API) + path).openConnection();
@@ -90,6 +101,125 @@ final class TraktApi {
         }
         return result;
     }
+    /** Catalog metadata only. Public and user-specific endpoints follow the documented API. */
+    List<CatalogEntry> catalog(String client, String token, CatalogSection section, int limit) throws Exception {
+        final int n = Math.max(1, Math.min(30, limit));
+        final String query = "?limit=" + n + "&extended=full";
+        if (section == CatalogSection.UPCOMING) return calendar(client, token, n);
+        if (section == CatalogSection.WATCHLIST) {
+            List<CatalogEntry> entries = new ArrayList<>();
+            JSONArray rows = api("/sync/watchlist" + query, client, token, null).array();
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                JSONObject movie = row.optJSONObject("movie"), show = row.optJSONObject("show");
+                CatalogEntry entry = movie != null ? entry(movie, TrackingKind.MOVIE, null, null) : entry(show, TrackingKind.SHOW, null, null);
+                if (entry != null) entries.add(entry);
+            }
+            return unique(entries, n);
+        }
+        String movies, shows;
+        switch (section) {
+            case TRENDING: movies = "/movies/trending"; shows = "/shows/trending"; break;
+            case POPULAR: movies = "/movies/popular"; shows = "/shows/popular"; break;
+            case ANTICIPATED: movies = "/movies/anticipated"; shows = "/shows/anticipated"; break;
+            case RECOMMENDED: movies = "/recommendations/movies"; shows = "/recommendations/shows"; break;
+            default: throw new IllegalArgumentException("Unknown catalog section");
+        }
+        JSONArray m = api(movies + query, client, token, null).array();
+        JSONArray s = api(shows + query, client, token, null).array();
+        List<Ranked> ranked = new ArrayList<>();
+        for (int i = 0; i < Math.max(m.length(), s.length()); i++) {
+            if (i < m.length()) addRanked(ranked, m.optJSONObject(i), TrackingKind.MOVIE);
+            if (i < s.length()) addRanked(ranked, s.optJSONObject(i), TrackingKind.SHOW);
+        }
+        // Trending endpoints share the current watcher count; other lists retain provider order.
+        if (section == CatalogSection.TRENDING) ranked.sort((a,b) -> Long.compare(b.watchers,a.watchers));
+        List<CatalogEntry> entries = new ArrayList<>();
+        for (Ranked r : ranked) entries.add(r.entry);
+        return unique(entries, n);
+    }
+    private static final class Ranked {
+        final CatalogEntry entry; final long watchers;
+        Ranked(CatalogEntry entry,long watchers){this.entry=entry;this.watchers=watchers;}
+    }
+    private static void addRanked(List<Ranked> result, JSONObject row, TrackingKind kind) {
+        if (row == null) return;
+        JSONObject media = row.optJSONObject(kind == TrackingKind.MOVIE ? "movie" : "show");
+        CatalogEntry entry = entry(media != null ? media : row, kind, null, null);
+        if (entry != null) result.add(new Ranked(entry, row.optLong("watchers",0)));
+    }
+    private static String image(JSONObject media,String key) {
+        JSONObject images = media.optJSONObject("images");
+        if (images == null) return null;
+        JSONArray urls = images.optJSONArray(key);
+        String value = urls == null ? images.optString(key,"") : urls.optString(0,"");
+        if (value.isEmpty() || value.equals("null")) return null;
+        if (value.startsWith("//")) value="https:"+value;
+        else if (!value.contains("://")) value="https://"+value;
+        try { URL url=new URL(value); return "https".equals(url.getProtocol()) && !url.getHost().isEmpty() ? value : null; }
+        catch (Exception ignored) { return null; }
+    }
+    private static CatalogEntry entry(JSONObject media, TrackingKind kind, Long release, String releaseLabel) {
+        TrackingTitle base = title(media, kind);
+        if (base == null) return null;
+        JSONArray genres = media.optJSONArray("genres");
+        if (kind == TrackingKind.SHOW && genres != null) for (int i=0;i<genres.length();i++) {
+            if ("anime".equalsIgnoreCase(genres.optString(i))) kind=TrackingKind.ANIME;
+        }
+        TrackingTitle title = new TrackingTitle(base.getTitle(), kind, base.getYear(), base.getIds(), image(media,"poster"));
+        String overview = media.optString("overview", "");
+        String backdrop = image(media,"fanart");
+        if (backdrop == null) backdrop = image(media,"banner");
+        return new CatalogEntry(title, backdrop, overview.isEmpty() || overview.equals("null") ? null : overview, release, releaseLabel);
+    }
+    private static List<CatalogEntry> unique(List<CatalogEntry> rows,int limit) {
+        Map<String,CatalogEntry> result=new LinkedHashMap<>();
+        for (CatalogEntry entry:rows) {
+            TrackingTitle title=entry.getMedia();
+            String id=title.getIds().get("trakt");
+            String key=title.getKind()+":"+(id!=null?id:title.getTitle()+":"+title.getYear());
+            if (!result.containsKey(key)) result.put(key,entry);
+            if (result.size()>=limit) break;
+        }
+        return new ArrayList<>(result.values());
+    }
+    private List<CatalogEntry> calendar(String client,String token,int limit) throws Exception {
+        String date = new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());
+        String query = "/" + date + "/14?extended=full";
+        JSONArray movies=api("/calendars/all/movies"+query,client,token,null).array();
+        JSONArray shows=api("/calendars/all/shows"+query,client,token,null).array();
+        long now=System.currentTimeMillis();
+        List<CatalogEntry> rows=new ArrayList<>();
+        for(int i=0;i<movies.length();i++) {
+            JSONObject row=movies.optJSONObject(i); if(row==null) continue;
+            String released=row.optString("released", "");
+            Long at=releaseDay(released);
+            CatalogEntry item=entry(row.optJSONObject("movie"),TrackingKind.MOVIE,at,released.isEmpty()?null:released);
+            if(item!=null && at!=null && at>=now-86400000L) rows.add(item);
+        }
+        for(int i=0;i<shows.length();i++) {
+            JSONObject row=shows.optJSONObject(i); if(row==null)continue;
+            long at=parseTime(row.optString("first_aired",""));
+            if(at<=now)continue;
+            String label=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(at));
+            JSONObject ep=row.optJSONObject("episode");
+            if(ep!=null && ep.has("season") && ep.has("number")) label += String.format(Locale.US," · S%02d E%02d",ep.optInt("season"),ep.optInt("number"));
+            CatalogEntry item=entry(row.optJSONObject("show"),TrackingKind.SHOW,at,label);
+            if(item!=null)rows.add(item);
+        }
+        rows.sort(Comparator.comparingLong(item -> item.getReleaseAtMs()==null ? Long.MAX_VALUE : item.getReleaseAtMs()));
+        return unique(rows,limit);
+    }
+    private static Long releaseDay(String date) {
+        try {
+            SimpleDateFormat f=new SimpleDateFormat("yyyy-MM-dd",Locale.US); f.setLenient(false);
+            Date parsed=f.parse(date); if(parsed==null)return null;
+            Calendar c=Calendar.getInstance(); c.setTime(parsed); c.set(Calendar.HOUR_OF_DAY,9);
+            return c.getTimeInMillis();
+        } catch(Exception ignored) { return null; }
+    }
+
     List<TrackingEvent> history(String client, String token, int limit) throws Exception {
         JSONArray list = api("/sync/history?limit="+Math.max(1,Math.min(50,limit)),client,token,null).array();
         List<TrackingEvent> result=new ArrayList<>();

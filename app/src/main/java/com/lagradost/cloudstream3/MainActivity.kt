@@ -34,6 +34,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import com.lagradost.cloudstream3.tracking.TrackingUi
+import com.lagradost.cloudstream3.tracking.TrackingTitle
+import com.lagradost.cloudstream3.ui.catalog.CatalogViewModel
 import com.lagradost.cloudstream3.tracking.TrackingRegistry
 import androidx.appcompat.app.AppCompatActivity
 import androidx.cardview.widget.CardView
@@ -209,6 +211,12 @@ import kotlin.reflect.full.createInstance
 import kotlin.system.exitProcess
 
 class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCallback {
+    private var nextTrackingUi: TrackingUi? = null
+    fun openTrackingServices() { nextTrackingUi?.manage() }
+    fun findCatalogTitle(title: TrackingTitle) {
+        // Metadata discovery is not playback: search only after this explicit click.
+        navigate(R.id.navigation_search, SearchFragment.catalogInstance(title))
+    }
     private val nextExtensionPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { PluginManager.importExtension(this@MainActivity, uri) }
@@ -524,6 +532,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
 
         val isNavVisible = listOf(
             R.id.navigation_home,
+            R.id.navigation_discover,
             R.id.navigation_search,
             R.id.navigation_library,
             R.id.navigation_downloads,
@@ -583,7 +592,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             navView.isGone = true
             nextTopBar.isVisible = isNavVisible
             val primary = when (destination.id) {
-                R.id.navigation_home, R.id.navigation_search, R.id.navigation_library -> destination.id
+                R.id.navigation_home, R.id.navigation_search, R.id.navigation_library, R.id.navigation_discover -> destination.id
                 R.id.navigation_downloads, R.id.navigation_download_child, R.id.navigation_download_queue -> R.id.navigation_downloads
                 else -> R.id.navigation_settings
             }
@@ -1823,21 +1832,23 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         // remain hidden solely for compatibility with upstream navigation/deep links.
         binding?.nextTopBar?.apply {
             val home = ViewModelProvider(this@MainActivity)[HomeViewModel::class.java]
-            val tracking = TrackingUi(this@MainActivity, { nextExtensionPicker.launch(arrayOf("*/*")) }) { title ->
-                nextSearchQuery = title.title
-                navController.navigate(R.id.navigation_search, SearchFragment.newInstance(title.title))
+            val catalogue = ViewModelProvider(this@MainActivity)[CatalogViewModel::class.java]
+            val tracking = TrackingUi(this@MainActivity, { nextExtensionPicker.launch(arrayOf("*/*")) }) { title -> findCatalogTitle(title) }
+            nextTrackingUi = tracking
+            onRecommendations = { catalogue.selectPersonal(true) }
+            onBrowseSources = { catalogue.selectPersonal(false) }
+            observe(catalogue.personal) { setPersonalHome(it) }
+            observe(home.currentAccount) {
+                if (navController.currentDestination?.id == R.id.navigation_discover) catalogue.refresh(discover = true)
+                else if (navController.currentDestination?.id == R.id.navigation_home && catalogue.personal.value == true) catalogue.refresh()
             }
-            onRecommendations = { tracking.recommendations() }
-            lifecycleScope.launch {
-                TrackingRegistry.providers.revision.collect {
-                    setRecommendationsAvailable(TrackingRegistry.active(DataStoreHelper.currentAccount) != null)
-                }
-            }
-            observe(home.currentAccount) { setRecommendationsAvailable(TrackingRegistry.active(DataStoreHelper.currentAccount) != null) }
             onNavigate = { destination ->
-                binding?.navView?.menu?.findItem(destination)?.let { item ->
-                    onNavDestinationSelected(item, navController)
-                }
+                if (destination == R.id.navigation_discover) {
+                    if (navController.currentDestination?.id != destination) {
+                        navController.navigate(destination, null, NavOptions.Builder().setLaunchSingleTop(true)
+                            .setPopUpTo(navController.graph.findStartDestination().id, false, true).setRestoreState(true).build())
+                    }
+                } else binding?.navView?.menu?.findItem(destination)?.let { item -> onNavDestinationSelected(item, navController) }
             }
             onSource = {
                 val id = if (navController.currentDestination?.id == R.id.navigation_search)

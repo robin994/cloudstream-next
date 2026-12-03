@@ -32,6 +32,11 @@ def current(path):
 def route_contract(tree):
     # Include the argument and action graph; a visual change must not remove
     # any original destination, deep-link or action argument.
+    for node in tree.iter():
+        if node.text is not None and not node.text.strip():
+            node.text = None
+        if node.tail is not None and not node.tail.strip():
+            node.tail = None
     return ET.tostring(tree, encoding='unicode')
 
 
@@ -48,7 +53,13 @@ class FullAppContract(unittest.TestCase):
         self.assertTrue(files)
         for path in files:
             with self.subTest(path=path):
-                self.assertEqual(route_contract(current(path)), route_contract(upstream(path)))
+                tree = current(path)
+                if path.endswith('/mobile_navigation.xml'):
+                    added = [node for node in tree if node.get(ANDROID + 'id') == '@+id/navigation_discover']
+                    self.assertEqual(len(added), 1)
+                    self.assertEqual(added[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.catalog.DiscoverFragment')
+                    tree.remove(added[0])
+                self.assertEqual(route_contract(tree), route_contract(upstream(path)))
 
     def test_primary_destinations_are_real_fragments(self):
         menu = current(APP_ROOT + 'res/menu/bottom_nav_menu.xml')

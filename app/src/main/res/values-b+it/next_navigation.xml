@@ -52,4 +52,34 @@
     <string name="next_play_source_mismatch">La sorgente scelta non corrisponde con certezza al titolo o episodio. Verifica il titolo e seleziona manualmente.</string>
     <string name="next_play_source_missing">Questa sorgente non è più disponibile.</string>
     <plurals name="next_search_source_count"><item quantity="one">%d sorgente</item><item quantity="other">%d sorgenti</item></plurals>
+    <string name="next_catalog_discover">Scopri</string>
+    <string name="next_catalog_sources">Sorgenti</string>
+    <string name="next_catalog_my_list">La mia lista</string>
+    <string name="next_catalog_continue">Continua a guardare</string>
+    <string name="next_catalog_recommended">Consigliati</string>
+    <string name="next_catalog_upcoming">Prossime uscite</string>
+    <string name="next_catalog_popular">Popolari</string>
+    <string name="next_catalog_trending">Di tendenza</string>
+    <string name="next_catalog_anticipated">Più attesi</string>
+    <string name="next_catalog_find">Cerca nelle sorgenti</string>
+    <string name="next_catalog_save">Aggiungi alla mia lista</string>
+    <string name="next_catalog_remove">Rimuovi dalla lista locale</string>
+    <string name="next_catalog_prev">Titolo di tendenza precedente</string>
+    <string name="next_catalog_next">Titolo di tendenza successivo</string>
+    <string name="next_catalog_refresh">Aggiorna</string>
+    <string name="next_catalog_hero_rank">Di tendenza · %1$d di %2$d</string>
+    <string name="next_catalog_unavailable">Servizio non disponibile. Riprova più tardi.</string>
+    <string name="next_catalog_connect">Collega una estensione di catalogo per vedere questi titoli.</string>
+    <string name="next_catalog_no_titles">Nessun titolo restituito per questa sezione.</string>
+    <string name="next_catalog_data_from">Catalogo: %1$s · disponibilità verificata alla selezione</string>
+    <string name="next_catalog_local_only">Libreria locale · collega un servizio per scoprire nuovi titoli</string>
+    <string name="next_catalog_list_empty">Salva un titolo o aggiungilo alla watchlist.</string>
+    <string name="next_catalog_resume_empty">I titoli che inizi a guardare appariranno qui.</string>
+    <string name="next_catalog_cancel_reminder">Annulla promemoria uscita</string>
+    <string name="next_catalog_reminder">Ricordamelo alla data di uscita</string>
+    <string name="next_catalog_reminder_set">Promemoria impostato per la data indicata. La disponibilità non è garantita.</string>
+    <string name="next_catalog_reminder_cancelled">Promemoria annullato</string>
+    <string name="next_catalog_reminder_unavailable">Impossibile impostare il promemoria. Verifica data e permessi notifiche.</string>
+    <string name="next_catalog_release_notice">Promemoria uscita programmata</string>
+    <string name="next_catalog_no_match">Nessun titolo corrispondente nei risultati caricati. Prova un altro titolo o carica altri risultati.</string>
 </resources>

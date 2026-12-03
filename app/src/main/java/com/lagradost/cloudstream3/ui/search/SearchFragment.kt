@@ -41,6 +41,9 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKeys
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.tracking.TrackingTitle
+import com.lagradost.cloudstream3.tracking.TrackingKind
+import com.lagradost.cloudstream3.ui.catalog.CatalogIdentity
 import com.lagradost.cloudstream3.MainActivity.Companion.afterPluginsLoadedEvent
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
@@ -105,6 +108,13 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         }
 
         const val SEARCH_QUERY = "search_query"
+        private const val CATALOG_TARGET = "next_catalog_target"
+        fun catalogInstance(title: TrackingTitle): Bundle = newInstance(title.title).apply {
+            putBundle(CATALOG_TARGET, Bundle().apply {
+                putString("title", title.title); putString("kind", title.kind.name)
+                title.year?.let { putInt("year", it) }
+            })
+        }
 
         fun newInstance(query: String): Bundle {
             return Bundle().apply {
@@ -166,6 +176,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
     var selectedApis = mutableSetOf<String>()
     private var searchScope = SearchScope.ALL
     private var submittedQuery: String? = null
+    private var catalogTarget: TrackingTitle? = null
 
     /**
      * Will filter all providers by preferred media and selectedSearchTypes.
@@ -175,6 +186,10 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
     fun search(query: String?) {
         if (query.isNullOrBlank()) return
         submittedQuery = query.trim()
+        if (catalogTarget?.let { SearchIdentity.title(it.title) != SearchIdentity.title(query) } == true) {
+            catalogTarget = null
+            arguments?.remove(CATALOG_TARGET)
+        }
         searchViewModel.clearSuggestions()
         (binding?.searchMasterRecycler?.adapter as? SearchGridAdapter)?.let {
             it.clearLoading()
@@ -273,7 +288,11 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
 
         selectedApis = DataStoreHelper.searchPreferenceProviders.toMutableSet()
 
-        searchScope = searchViewModel.searchScope
+        catalogTarget = arguments?.getBundle(CATALOG_TARGET)?.let { data ->
+            runCatching { TrackingTitle(requireNotNull(data.getString("title")), TrackingKind.valueOf(requireNotNull(data.getString("kind"))), data.getInt("year").takeIf { data.containsKey("year") }, emptyMap()) }.getOrNull()
+        }
+        searchScope = if (catalogTarget != null && arguments?.containsKey(SEARCH_QUERY) == true) SearchScope.ALL else searchViewModel.searchScope
+        if (catalogTarget != null && arguments?.containsKey(SEARCH_QUERY) == true) searchViewModel.searchScope = SearchScope.ALL
         fun updateScopeLabel() {
             val current = homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage
             val currentAvailable = getApiFromNameNull(current)?.hasMainPage == true
@@ -499,6 +518,11 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 val showHistory = newText.isBlank()
                 if (showHistory) {
                     submittedQuery = null
+                    // Clearing the initial query before layout can occur during programmatic initialization;
+                    // only clear the metadata target on a subsequent user-edited blank query.
+                    if (arguments?.containsKey(SEARCH_QUERY) != true) {
+                        catalogTarget = null; arguments?.remove(CATALOG_TARGET)
+                    }
                     searchViewModel.clearSearch()
                     searchViewModel.updateHistory()
                     searchViewModel.clearSuggestions()
@@ -535,8 +559,9 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     it.value.let { data ->
                         val list = data.list
                         binding.nextSearchStatus.apply {
-                            isVisible = submittedQuery != null && list.isEmpty() || isTv && binding.mainSearch.query.isBlank()
-                            setText(if (submittedQuery == null) R.string.next_search_idle else if (searchScope == SearchScope.CURRENT && getApiFromNameNull(homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage) == null) R.string.next_search_no_source else R.string.next_search_empty)
+                            val matched = catalogTarget?.let { target -> list.any { CatalogIdentity.candidate(target, it) } } ?: list.isNotEmpty()
+                            isVisible = submittedQuery != null && !matched || isTv && binding.mainSearch.query.isBlank()
+                            setText(if (submittedQuery == null) R.string.next_search_idle else if (catalogTarget != null && !matched) R.string.next_catalog_no_match else if (searchScope == SearchScope.CURRENT && getApiFromNameNull(homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage) == null) R.string.next_search_no_source else R.string.next_search_empty)
                         }
                     }
                     searchExitIcon?.alpha = 1f
@@ -608,7 +633,8 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             val pinned = DataStoreHelper.pinnedProviders.reversedArray()
             val providers = list.entries.sortedWith(compareBy({ entry -> pinned.indexOf(entry.key).let { if (it < 0) Int.MAX_VALUE else it } }, { it.key }))
             val filtered = providers.map { (name, data) ->
-                Triple(name, context?.filterSearchResultByFilmQuality(data.list) ?: data.list, data.hasNext)
+                val items = context?.filterSearchResultByFilmQuality(data.list) ?: data.list
+                Triple(name, catalogTarget?.let { target -> items.filter { CatalogIdentity.candidate(target, it) } } ?: items, data.hasNext)
             }
             val rows = buildList<SearchGridRow> {
                 if (groupDuplicates) {
@@ -631,6 +657,10 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             }
             masterAdapter.submitList(rows) { updateResultsFocus() }
             if (rows.isNotEmpty()) binding.nextSearchStatus.isVisible = false
+            else if (catalogTarget != null && submittedQuery != null && searchViewModel.searchResponse.value is Resource.Success) {
+                binding.nextSearchStatus.isVisible = true
+                binding.nextSearchStatus.setText(R.string.next_catalog_no_match)
+            }
         }
 
         val historyAdapter = SearchHistoryAdaptor { click ->
