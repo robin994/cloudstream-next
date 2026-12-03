@@ -18,6 +18,7 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.drawable.DrawableCompat
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.ui.catalog.CatalogPage
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 
 /** Shared, non-overlay top navigation. Native focusables support touch, keyboard and TV remotes. */
@@ -216,6 +217,30 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         var parent = view?.parent
         while (parent != null) { if (parent == this) return true; parent = parent.parent }
         return false
+    }
+    /** The second Home row must enter the active page, not the legacy carousel's focus sentinels. */
+    fun handleHomeContentDown(focused: View?, host: View?): Boolean {
+        if (selected != R.id.navigation_home || !isShown || !categoryScroll.isShown || focused == null) return false
+        var parent = focused.parent
+        while (parent != null && parent !== categoryRow) parent = parent.parent
+        if (parent !== categoryRow) return false
+
+        // The current selection determines the visible content, not the pill currently focused.
+        if (personalHome) {
+            host?.findViewById<CatalogPage>(R.id.next_catalog_page)?.takeIf { it.isShown }?.requestEntryFocus()
+        } else if (host != null) {
+            val recycler = host.findViewById<View>(R.id.home_master_recycler)
+            if (recycler?.isShown == true) {
+                val banner = recycler.findViewById<View>(R.id.home_preview_info_btt)
+                val artwork = recycler.findViewById<View>(R.id.home_preview_viewpager)
+                if (artwork?.isShown == true && HomeContentFocus.request(banner)) return true
+                if (HomeContentFocus.requestFirst(recycler, exclude = setOf(R.id.home_preview_info_btt))) return true
+            }
+            // Errors may expose a retry button outside the recycler. Do not select hidden or off-screen views.
+            HomeContentFocus.requestFirst(host, exclude = setOf(R.id.home_preview_info_btt))
+        }
+        // During loading there may be no real focus target yet. Stay in the strip rather than wrap to Home.
+        return true
     }
     private fun render() {
         val home = selected == R.id.navigation_home

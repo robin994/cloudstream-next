@@ -34,6 +34,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.ui.next.HomeContentFocus
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.CatalogSection
@@ -159,6 +160,12 @@ class CatalogPage(
             shelf("upcoming", R.string.next_catalog_upcoming)
             shelf("popular", R.string.next_catalog_popular)
         }
+    }
+    /** Prefer the actual video catalog over the management actions when entering from the Home strip. */
+    fun requestEntryFocus(): Boolean {
+        if (heroItems.isNotEmpty() && HomeContentFocus.request(heroOpen)) return true
+        if (rows.values.any { HomeContentFocus.requestFirst(it.recycler) }) return true
+        return HomeContentFocus.requestFirst(this)
     }
     private fun label(size: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         textSize = size; setTextColor(color)
