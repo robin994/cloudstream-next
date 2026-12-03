@@ -15,3 +15,10 @@ data class CatalogEntry(
     val releaseAtMs: Long?,
     val releaseLabel: String?,
 )
+
+/** Optional series metadata; loading these coordinates never queries a playback extension. */
+interface CatalogEpisodeProvider : CatalogProvider {
+    fun episodes(profileId: String, media: TrackingTitle): List<CatalogEpisode>
+}
+
+data class CatalogEpisode(val season: Int, val episode: Int, val title: String?)

@@ -96,7 +96,7 @@
     <string name="next_catalog_unavailable">Service unavailable. Try refreshing later.</string>
     <string name="next_catalog_connect">Connect a catalog extension to see these titles.</string>
     <string name="next_catalog_no_titles">No titles returned for this section.</string>
-    <string name="next_catalog_data_from">Catalog: %1$s · availability checked on selection</string>
+    <string name="next_catalog_data_from">Catalog: %1$s · availability checked on Play</string>
     <string name="next_catalog_local_only">Local library · connect a catalog service for discovery</string>
     <string name="next_catalog_list_empty">Save a title or add it to your watchlist.</string>
     <string name="next_catalog_resume_empty">Titles you start watching will appear here.</string>
@@ -107,4 +107,19 @@
     <string name="next_catalog_reminder_unavailable">Cannot schedule. Check the release date and notification permissions.</string>
     <string name="next_catalog_release_notice">Scheduled release reminder</string>
     <string name="next_catalog_no_match">No matching title found in loaded results. Try a different title or load more results.</string>
+    <string name="next_catalog_details">More info</string>
+    <string name="next_catalog_play">Play</string>
+    <string name="next_catalog_episodes">Episodes</string>
+    <string name="next_catalog_episode_selection">Season %1$d · Episode %2$d</string>
+    <string name="next_catalog_season_number">Season %d</string>
+    <string name="next_catalog_episode_number">Episode %d</string>
+    <string name="next_catalog_manual">Choose episode manually</string>
+    <string name="next_catalog_back">Back</string>
+    <string name="next_catalog_idle_play">Playback sources are checked only when you press Play.</string>
+    <string name="next_catalog_no_sources">No compatible sources enabled. Install or enable a playback source.</string>
+    <string name="next_catalog_checking">Checking %1$s…</string>
+    <string name="next_catalog_no_playable">No matching playable title or episode found in enabled sources.</string>
+    <string name="next_catalog_try_alternative">Trying the next playback source…</string>
+    <string name="next_catalog_primary_source">Primary catalog playback source</string>
+    <string name="next_catalog_primary_summary">%1$s · Try this source first when playing a catalog title; fall back to other enabled sources.</string>
 </resources>

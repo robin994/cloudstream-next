@@ -6,6 +6,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.appcompat.app.AlertDialog
+import com.lagradost.cloudstream3.ui.catalog.CatalogPlaybackPreferences
+import com.lagradost.cloudstream3.utils.DataStoreHelper
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +57,9 @@ object SettingsPlayerScreen : SearchableSettings {
                 }
         }
 
+        val profile = DataStoreHelper.currentAccount
+        var primary by remember(profile) { mutableStateOf(CatalogPlaybackPreferences.primary(profile)) }
+        val automatic = stringResource(R.string.automatic)
         var cacheSize by remember { mutableLongStateOf(0L) }
         var cacheCleared by remember { mutableIntStateOf(0) }
         val cacheDir = LocalContext.current.cacheDir
@@ -92,6 +99,26 @@ object SettingsPlayerScreen : SearchableSettings {
                         entries = players,
                     ),
 
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(R.string.next_catalog_primary_source),
+                        subtitle = stringResource(R.string.next_catalog_primary_summary, primary ?: automatic),
+                        icon = painterResource(R.drawable.ic_baseline_people_24),
+                        onClick = {
+                            val host = activity
+                            if (host != null && DataStoreHelper.currentAccount == profile) {
+                                val names = CatalogPlaybackPreferences.eligible(host).map { it.name }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+                                val choices = listOf(automatic) + names
+                                AlertDialog.Builder(host).setTitle(R.string.next_catalog_primary_source)
+                                    .setSingleChoiceItems(choices.toTypedArray(), if (primary in names) names.indexOf(primary) + 1 else 0) { dialog, index ->
+                                        if (DataStoreHelper.currentAccount == profile) {
+                                            val chosen = names.getOrNull(index - 1)
+                                            CatalogPlaybackPreferences.setPrimary(profile, chosen)
+                                            primary = chosen
+                                        }
+                                        dialog.dismiss()
+                                    }.setNegativeButton(android.R.string.cancel, null).show()
+                            }
+                        }),
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(R.string.source_priority),
                         subtitle = stringResource(R.string.source_priority_help),

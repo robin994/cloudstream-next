@@ -35,6 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import com.lagradost.cloudstream3.tracking.TrackingUi
 import com.lagradost.cloudstream3.tracking.TrackingTitle
+import com.lagradost.cloudstream3.tracking.CatalogEntry
+import com.lagradost.cloudstream3.ui.catalog.CatalogDetailFragment
 import com.lagradost.cloudstream3.ui.catalog.CatalogViewModel
 import com.lagradost.cloudstream3.tracking.TrackingRegistry
 import androidx.appcompat.app.AppCompatActivity
@@ -213,10 +215,10 @@ import kotlin.system.exitProcess
 class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCallback {
     private var nextTrackingUi: TrackingUi? = null
     fun openTrackingServices() { nextTrackingUi?.manage() }
-    fun findCatalogTitle(title: TrackingTitle) {
-        // Metadata discovery is not playback: search only after this explicit click.
-        navigate(R.id.navigation_search, SearchFragment.catalogInstance(title))
+    fun openCatalogDetails(entry: CatalogEntry) {
+        navigate(R.id.navigation_catalog_detail, CatalogDetailFragment.arguments(entry))
     }
+    fun findCatalogTitle(title: TrackingTitle) = openCatalogDetails(CatalogEntry(title, null, null, null, null))
     private val nextExtensionPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { PluginManager.importExtension(this@MainActivity, uri) }

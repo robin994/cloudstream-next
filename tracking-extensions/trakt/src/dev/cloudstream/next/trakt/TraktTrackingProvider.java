@@ -10,7 +10,8 @@ import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import com.lagradost.cloudstream3.tracking.CatalogProvider;
+import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider;
+import com.lagradost.cloudstream3.tracking.CatalogEpisode;
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingTitle;
@@ -21,7 +22,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements CatalogProvider {
+final class TraktTrackingProvider implements CatalogEpisodeProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -42,6 +43,10 @@ final class TraktTrackingProvider implements CatalogProvider {
         TraktApi.Reply reply=api.auth("/oauth/token",client,request);
         if(reply.code==400||reply.code==401){try{if("invalid_grant".equals(reply.object().optString("error")))session.clear(profile);}catch(Exception ignored){}}
         token=reply.success().object();check();session.save(profile,client,token);return token.getString("access_token");
+    }
+    @Override public List<CatalogEpisode> episodes(String profile,TrackingTitle title){
+        try {String token=access(profile);return api.episodes(session.client(profile),token,title);}
+        catch(Exception e){throw new IllegalStateException("Trakt episodes unavailable",e);}
     }
     @Override public List<CatalogEntry> catalog(String profile,CatalogSection section,int limit){
         try {String token=access(profile);return api.catalog(session.client(profile),token,section,limit);}

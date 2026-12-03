@@ -2,6 +2,9 @@ package com.lagradost.cloudstream3.ui.catalog
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -44,7 +47,7 @@ class CatalogPage(
     private val tv: Boolean,
     private val refresh: () -> Unit,
     private val manage: () -> Unit,
-    private val open: (TrackingTitle) -> Unit,
+    private val open: (CatalogEntry) -> Unit,
     private val openLocal: (SearchResponse, Boolean) -> Unit,
     private val changed: () -> Unit,
 ) : ScrollView(context) {
@@ -68,8 +71,8 @@ class CatalogPage(
     private val heroRank = label(14f, Color.WHITE, true)
     private val heroTitle = label(if (tv) 35f else 25f, Color.WHITE, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     private val heroDescription = label(15f, Color.WHITE).apply { maxLines = if (tv) 3 else 2; ellipsize = TextUtils.TruncateAt.END }
-    private val heroOpen = button(R.string.next_catalog_find) { heroItems.getOrNull(heroIndex)?.let { open(it.media) } }
-    private val heroSave = button(R.string.next_catalog_save) { heroItems.getOrNull(heroIndex)?.let { options(it, false) } }
+    private val heroOpen = button(R.string.next_catalog_details) { heroItems.getOrNull(heroIndex)?.let(open) }
+    private val heroSave = button(R.string.next_catalog_save) { heroItems.getOrNull(heroIndex)?.let { CatalogStore.toggle(DataStoreHelper.currentAccount, it.media); changed(); renderHero() } }
     private var heroItems: List<CatalogEntry> = emptyList()
     private var heroIndex = 0
     private val heroEmpty = label(18f, fg, true)
@@ -78,6 +81,31 @@ class CatalogPage(
     private val heroNext = buttonText("›") { cycle(1) }.apply { contentDescription = context.getString(R.string.next_catalog_next) }
     private val rows = linkedMapOf<String, Shelf>()
     private var heroProfile = ""
+    private var lastHeroInteraction = 0L
+    private val heroTimer = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow || discover) return
+            val visible = Rect()
+            if (isShown && hasWindowFocus() && heroItems.size > 1 && !hero.hasFocus() &&
+                hero.getGlobalVisibleRect(visible) && visible.height() >= hero.height / 2 &&
+                SystemClock.elapsedRealtime() - lastHeroInteraction >= 6000L) cycle(1, manual = false)
+            postDelayed(this, 6000L)
+        }
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        removeCallbacks(heroTimer)
+        if (!discover) postDelayed(heroTimer, 6000L)
+    }
+    override fun onDetachedFromWindow() {
+        removeCallbacks(heroTimer)
+        super.onDetachedFromWindow()
+    }
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) lastHeroInteraction = SystemClock.elapsedRealtime()
+        return super.dispatchTouchEvent(event)
+    }
+
 
     init {
         id = R.id.next_catalog_page
@@ -133,6 +161,8 @@ class CatalogPage(
     private fun buildHero() {
         hero.background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(12).toFloat() }
         hero.clipToOutline = true
+        hero.setOnClickListener { heroItems.getOrNull(heroIndex)?.let(open) }
+        hero.isFocusable = false
         hero.addView(heroImage, FrameLayout.LayoutParams(-1, -1))
         hero.addView(View(context).apply { setBackgroundResource(R.drawable.next_hero_scrim) }, FrameLayout.LayoutParams(-1, -1))
         val caption = LinearLayout(context).apply {
@@ -147,7 +177,8 @@ class CatalogPage(
         hero.addView(heroEmpty, FrameLayout.LayoutParams(-1, -1))
         body.addView(hero, LinearLayout.LayoutParams(-1, dp(if (tv) 310 else 300)).apply { topMargin = dp(12); bottomMargin = dp(8) })
     }
-    private fun cycle(step: Int) {
+    private fun cycle(step: Int, manual: Boolean = true) {
+        if (manual) lastHeroInteraction = SystemClock.elapsedRealtime()
         if (heroItems.isEmpty()) return
         heroIndex = (heroIndex + step + heroItems.size) % heroItems.size
         renderHero()
@@ -168,6 +199,7 @@ class CatalogPage(
         heroRank.text = context.getString(R.string.next_catalog_hero_rank, heroIndex + 1, heroItems.size)
         heroTitle.text = item.media.title
         heroDescription.text = item.overview
+        heroSave.setText(if (CatalogStore.contains(DataStoreHelper.currentAccount, item.media)) R.string.next_catalog_remove else R.string.next_catalog_save)
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
     }
     private inner class Shelf(title: Int, private val upcoming: Boolean) {
@@ -237,14 +269,14 @@ class CatalogPage(
     private fun options(entry: CatalogEntry, upcoming: Boolean) {
         val profile = DataStoreHelper.currentAccount
         val saved = CatalogStore.contains(profile, entry.media)
-        val actions = mutableListOf(context.getString(R.string.next_catalog_find), context.getString(if (saved) R.string.next_catalog_remove else R.string.next_catalog_save))
+        val actions = mutableListOf(context.getString(R.string.next_catalog_details), context.getString(if (saved) R.string.next_catalog_remove else R.string.next_catalog_save))
         val canRemind = upcoming && entry.releaseAtMs?.let { it > System.currentTimeMillis() } == true
         if (canRemind) actions.add(context.getString(if (ReleaseReminder.isSet(profile, entry)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder))
         AlertDialog.Builder(context).setTitle(entry.media.title + (entry.releaseLabel?.let { " · $it" } ?: ""))
             .setItems(actions.toTypedArray()) { _, which ->
                 if (DataStoreHelper.currentAccount != profile) return@setItems
                 when (which) {
-                    0 -> open(entry.media)
+                    0 -> open(entry)
                     1 -> { CatalogStore.toggle(profile, entry.media); changed() }
                     2 -> {
                         val result = ReleaseReminder.toggle(context, profile, entry)
@@ -288,7 +320,7 @@ class CatalogPage(
             if (holder.progress.isVisible) resume?.watchPos?.let { holder.progress.progress = (it.position * 100L / it.duration).coerceIn(0, 100).toInt() }
             holder.itemView.contentDescription = card.title + " · " + holder.info.text
             holder.itemView.setOnClickListener {
-                card.local?.let { openLocal(it, card.resume) } ?: card.entry?.let { if (upcoming) options(it, true) else open(it.media) }
+                card.local?.let { openLocal(it, card.resume) } ?: card.entry?.let(open)
             }
             holder.itemView.setOnLongClickListener { card.entry?.let { options(it, upcoming); true } ?: false }
         }

@@ -55,10 +55,11 @@ class FullAppContract(unittest.TestCase):
             with self.subTest(path=path):
                 tree = current(path)
                 if path.endswith('/mobile_navigation.xml'):
-                    added = [node for node in tree if node.get(ANDROID + 'id') == '@+id/navigation_discover']
-                    self.assertEqual(len(added), 1)
-                    self.assertEqual(added[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.catalog.DiscoverFragment')
-                    tree.remove(added[0])
+                    for destination, fragment in [('navigation_discover', 'DiscoverFragment'), ('navigation_catalog_detail', 'CatalogDetailFragment')]:
+                        added = [node for node in tree if node.get(ANDROID + 'id') == '@+id/' + destination]
+                        self.assertEqual(len(added), 1)
+                        self.assertEqual(added[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.catalog.' + fragment)
+                        tree.remove(added[0])
                 self.assertEqual(route_contract(tree), route_contract(upstream(path)))
 
     def test_primary_destinations_are_real_fragments(self):

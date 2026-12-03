@@ -71,7 +71,7 @@
     <string name="next_catalog_unavailable">Servizio non disponibile. Riprova più tardi.</string>
     <string name="next_catalog_connect">Collega una estensione di catalogo per vedere questi titoli.</string>
     <string name="next_catalog_no_titles">Nessun titolo restituito per questa sezione.</string>
-    <string name="next_catalog_data_from">Catalogo: %1$s · disponibilità verificata alla selezione</string>
+    <string name="next_catalog_data_from">Catalogo: %1$s · disponibilità verificata al Play</string>
     <string name="next_catalog_local_only">Libreria locale · collega un servizio per scoprire nuovi titoli</string>
     <string name="next_catalog_list_empty">Salva un titolo o aggiungilo alla watchlist.</string>
     <string name="next_catalog_resume_empty">I titoli che inizi a guardare appariranno qui.</string>
@@ -82,4 +82,19 @@
     <string name="next_catalog_reminder_unavailable">Impossibile impostare il promemoria. Verifica data e permessi notifiche.</string>
     <string name="next_catalog_release_notice">Promemoria uscita programmata</string>
     <string name="next_catalog_no_match">Nessun titolo corrispondente nei risultati caricati. Prova un altro titolo o carica altri risultati.</string>
+    <string name="next_catalog_details">Altre info</string>
+    <string name="next_catalog_play">Riproduci</string>
+    <string name="next_catalog_episodes">Episodi</string>
+    <string name="next_catalog_episode_selection">Stagione %1$d · Episodio %2$d</string>
+    <string name="next_catalog_season_number">Stagione %d</string>
+    <string name="next_catalog_episode_number">Episodio %d</string>
+    <string name="next_catalog_manual">Seleziona episodio manualmente</string>
+    <string name="next_catalog_back">Indietro</string>
+    <string name="next_catalog_idle_play">Le sorgenti di riproduzione vengono cercate solo premendo Riproduci.</string>
+    <string name="next_catalog_no_sources">Nessuna sorgente compatibile abilitata. Installa o abilita una sorgente di riproduzione.</string>
+    <string name="next_catalog_checking">Verifica di %1$s…</string>
+    <string name="next_catalog_no_playable">Nessun titolo o episodio corrispondente trovato nelle sorgenti abilitate.</string>
+    <string name="next_catalog_try_alternative">Provo la sorgente di riproduzione successiva…</string>
+    <string name="next_catalog_primary_source">Sorgente primaria di riproduzione</string>
+    <string name="next_catalog_primary_summary">%1$s · Prova prima questa sorgente per i titoli del catalogo, poi le altre abilitate.</string>
 </resources>

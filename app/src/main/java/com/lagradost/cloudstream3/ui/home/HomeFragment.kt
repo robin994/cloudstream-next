@@ -698,7 +698,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         val personalPage = CatalogPage(requireContext(), discover = false, tv = isLayout(TV or EMULATOR),
             refresh = { catalogue.refresh(force = true) },
             manage = { (activity as? MainActivity)?.openTrackingServices() },
-            open = { (activity as? MainActivity)?.findCatalogTitle(it) },
+            open = { (activity as? MainActivity)?.openCatalogDetails(it) },
             openLocal = { card, resume -> handleSearchClickCallback(SearchClickCallback(if (resume) SEARCH_ACTION_PLAY_FILE else SEARCH_ACTION_LOAD, cataloguePage ?: binding.root, -1, card)) },
             changed = { catalogue.refreshLocal() })
         cataloguePage = personalPage

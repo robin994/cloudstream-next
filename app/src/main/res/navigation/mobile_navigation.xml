@@ -704,4 +704,8 @@
         android:id="@+id/navigation_discover"
         android:name="com.lagradost.cloudstream3.ui.catalog.DiscoverFragment"
         android:label="@string/next_catalog_discover" />
+    <fragment
+        android:id="@+id/navigation_catalog_detail"
+        android:name="com.lagradost.cloudstream3.ui.catalog.CatalogDetailFragment"
+        android:label="@string/next_catalog_details" />
 </navigation>

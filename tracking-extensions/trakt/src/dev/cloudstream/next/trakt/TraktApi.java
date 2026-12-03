@@ -1,6 +1,7 @@
 package dev.cloudstream.next.trakt;
 
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
+import com.lagradost.cloudstream3.tracking.CatalogEpisode;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
 import com.lagradost.cloudstream3.tracking.TrackingKind;
@@ -138,6 +139,24 @@ final class TraktApi {
         List<CatalogEntry> entries = new ArrayList<>();
         for (Ranked r : ranked) entries.add(r.entry);
         return unique(entries, n);
+    }
+    List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
+        String id=title.getIds().get("trakt");
+        if(id==null || !id.matches("[0-9]+"))return new ArrayList<>();
+        JSONArray seasons=api("/shows/"+id+"/seasons?extended=episodes",client,token,null).array();
+        List<CatalogEpisode> result=new ArrayList<>();
+        for(int i=0;i<seasons.length();i++) {
+            JSONObject row=seasons.optJSONObject(i);if(row==null)continue;
+            int season=row.optInt("number",-1);if(season<0)continue;
+            JSONArray episodes=row.optJSONArray("episodes");if(episodes==null)continue;
+            for(int j=0;j<episodes.length()&&result.size()<3000;j++) {
+                JSONObject ep=episodes.optJSONObject(j);if(ep==null)continue;
+                int number=ep.optInt("number",0);if(number<1)continue;
+                String name=ep.optString("title", "");
+                result.add(new CatalogEpisode(season,number,name.isEmpty()||name.equals("null")?null:name));
+            }
+        }
+        return result;
     }
     private static final class Ranked {
         final CatalogEntry entry; final long watchers;

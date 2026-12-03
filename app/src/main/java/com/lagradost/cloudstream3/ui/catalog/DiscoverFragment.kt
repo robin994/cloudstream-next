@@ -21,7 +21,7 @@ class DiscoverFragment : Fragment() {
         CatalogPage(requireContext(), discover = true, tv = isLayout(TV or EMULATOR),
             refresh = { catalog.refresh(discover = true, force = true) },
             manage = { (activity as? MainActivity)?.openTrackingServices() },
-            open = { (activity as? MainActivity)?.findCatalogTitle(it) },
+            open = { (activity as? MainActivity)?.openCatalogDetails(it) },
             openLocal = { _, _ -> }, changed = { catalog.refreshLocal() })
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)

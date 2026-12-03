@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream3.ui.player
 
+import com.lagradost.cloudstream3.ui.catalog.CatalogPlaybackGenerator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Dialog
@@ -1561,6 +1562,7 @@ class GeneratorPlayer : FullScreenPlayer() {
     }
 
     override fun playerError(exception: Throwable) {
+        if (viewModel.generator is CatalogPlaybackGenerator && !isPlayerActive.get()) return
         currentSelectedLink?.let { link ->
             viewModel.modifyState { this.addError(link) }
         }
@@ -1579,13 +1581,34 @@ class GeneratorPlayer : FullScreenPlayer() {
                     "isPlaying=${player.getIsPlaying()}", exception
         )
 
+        // The native player exhausts mirrors from the current provider first. A catalog session
+        // then advances its bounded provider cursor without changing the episode or resume ID.
+        if (viewModel.generator is CatalogPlaybackGenerator && getNextLink() == null && tryNextCatalogProvider()) return
         if (!hasNextMirror()) {
             viewModel.forceClearCache = true
         }
         super.playerError(exception)
     }
 
+    private fun tryNextCatalogProvider(): Boolean {
+        val generator = viewModel.generator as? CatalogPlaybackGenerator ?: return false
+        if (!generator.nextProvider(viewModel.episodeIndex)) return false
+        // releasePlayer clears the selected mirror, but stored position remains keyed by the
+        // canonical episode. No reset to the next episode when resuming an alternate source.
+        isNextEpisode = false
+        val position = player.getPosition() ?: 0L
+        val duration = player.getDuration() ?: 0L
+        if (position > 0L && duration > position) DataStoreHelper.setViewPos(viewModel.state.generatorState?.id, position, duration)
+        currentVerifyLink?.cancel()
+        releasePlayer()
+        viewModel.forceClearCache = true
+        showToast(R.string.next_catalog_try_alternative, Toast.LENGTH_SHORT)
+        viewModel.loadLinks()
+        return true
+    }
+
     private fun noLinksFound() {
+        if (tryNextCatalogProvider()) return
         viewModel.forceClearCache = true
         val hiddenLinks =
             viewModel.state.sortLinks(currentQualityProfile).count { !it.shouldUseLink }
@@ -2379,7 +2402,7 @@ class GeneratorPlayer : FullScreenPlayer() {
             }
 
             safe {
-                if (!isPlayerActive.get() && viewModel.state.links.any { link ->
+                if (viewModel.generator !is CatalogPlaybackGenerator && !isPlayerActive.get() && viewModel.state.links.any { link ->
                         getLinkPriority(currentQualityProfile, link.first) >=
                                 QualityDataHelper.AUTO_SKIP_PRIORITY
                     }

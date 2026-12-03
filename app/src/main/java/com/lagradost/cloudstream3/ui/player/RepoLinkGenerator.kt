@@ -21,7 +21,7 @@ data class Cache(
     var saturated: Boolean,
 )
 
-class RepoLinkGenerator(
+open class RepoLinkGenerator(
     episodes: List<ResultEpisode>,
     val page: LoadResponse? = null,
 ) : VideoGenerator<ResultEpisode>(episodes) {
