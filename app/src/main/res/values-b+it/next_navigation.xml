@@ -123,4 +123,7 @@
     <string name="next_preview_audio">Audio trailer</string>
     <string name="next_preview_muted">Senza audio</string>
     <string name="next_preview_sound">Audio attivo</string>
+    <string name="next_catalog_more_overview">Altro</string>
+    <string name="next_catalog_less_overview">Meno</string>
+    <string name="next_preview_open">Apri trailer</string>
 </resources>

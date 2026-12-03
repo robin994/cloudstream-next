@@ -79,4 +79,21 @@ class CatalogFeedbackInstrumentedTest {
             assertNull(CatalogPreviewResolver.find(listOf(TrailerData("http://fixture.invalid/full.mp4",null,true))))
         } finally { removeKeys(profile) }
     }
+    @Test fun youtubeTrailersUseOfficialEmbedRatherThanMediaExtraction() = runBlocking {
+        val id = "P3uI5sLosKU"
+        for (url in listOf("https://youtube.com/watch?v=$id", "https://youtu.be/$id", "https://www.youtube.com/embed/$id")) {
+            val result = requireNotNull(CatalogPreviewResolver.find(listOf(TrailerData(url,null,false))))
+            assertEquals(id, result.youtubeId); assertFalse(result.externalOnly)
+        }
+        assertNull(CatalogPreviewResolver.youtubeId("https://youtube.com.example.org/watch?v=$id"))
+        assertNull(CatalogPreviewResolver.youtubeId("https://youtube.com/watch?v=not-an-id"))
+        val external = requireNotNull(CatalogPreviewResolver.find(listOf(TrailerData("https://fixture.invalid/trailer",null,false))))
+        assertTrue(external.externalOnly)
+        val direct = requireNotNull(CatalogPreviewResolver.find(listOf(TrailerData("https://youtube.com/watch?v=$id",null,false), TrailerData("https://fixture.invalid/trailer.mp4",null,true))))
+        assertNull(direct.youtubeId); assertEquals("video/mp4", direct.mime)
+        val secondId = "77d1smyqkYA"
+        val alternatives = CatalogPreviewResolver.candidates(listOf(TrailerData("https://youtube.com/watch?v=$id",null,false), TrailerData("https://youtu.be/$id",null,false), TrailerData("https://youtube.com/watch?v=$secondId",null,false)))
+        assertEquals(listOf(id, secondId), alternatives.map { it.youtubeId })
+    }
+
 }

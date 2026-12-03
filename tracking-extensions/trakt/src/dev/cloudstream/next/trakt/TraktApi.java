@@ -192,21 +192,45 @@ final class TraktApi {
         int runtime=media.optInt("runtime",0); double rating=media.optDouble("rating",0);
         return new CatalogInfo(item,aliases,translated,description,genres,runtime>0?runtime:null,text(media,"certification"),rating>0&&rating<=10?rating:null,image(media,"clearlogo"),text(media,"tagline"));
     }
-    List<TrailerData> trailers(String client,String token,TrackingTitle target)throws Exception {
-        List<TrailerData> result=new ArrayList<>();String id=target.getIds().get("trakt");
-        if(id==null||!id.matches("[0-9]+"))return result;
-        String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id+"/videos";
-        JSONArray videos=api(path,client,token,null).array();
-        for(int i=0;i<videos.length()&&result.size()<3;i++) {
-            JSONObject v=videos.optJSONObject(i);if(v==null||!"trailer".equalsIgnoreCase(v.optString("type")))continue;
-            String url=text(v,"url");if(url==null||!url.startsWith("https://"))continue;
-            // Reuse the host's existing trailer support for URLs supplied by the official metadata API.
-            // No new platform-specific extractor, guessed URL, or fallback to full-title media.
+    private static TrailerData trailerReference(String url) {
+        if(url==null||!url.startsWith("https://"))return null;
+        try {
             String file=new URL(url).getPath().toLowerCase(Locale.ROOT);
             boolean raw=file.endsWith(".mp4")||file.endsWith(".m3u8")||file.endsWith(".mpd")||file.endsWith(".webm");
-            result.add(new TrailerData(url,null,raw,Collections.emptyMap()));
+            return new TrailerData(url,null,raw,Collections.emptyMap());
+        } catch(Exception ignored) {return null;}
+    }
+    static List<TrailerData> trailerReferences(JSONArray videos,String language,String summaryTrailer) {
+        List<JSONObject> eligible=new ArrayList<>();
+        for(int i=0;i<videos.length();i++) {
+            JSONObject v=videos.optJSONObject(i);
+            if(v==null||!"trailer".equalsIgnoreCase(v.optString("type")))continue;
+            if(trailerReference(text(v,"url"))!=null)eligible.add(v);
         }
-        return result;
+        // Prefer an official localized trailer, then an official international one.
+        eligible.sort(Comparator.comparingInt((JSONObject v)->v.optBoolean("official")?0:1)
+            .thenComparingInt(v->language.equalsIgnoreCase(v.optString("language"))?0:"en".equalsIgnoreCase(v.optString("language"))?1:2));
+        LinkedHashMap<String,TrailerData> refs=new LinkedHashMap<>();
+        for(JSONObject v:eligible) {
+            TrailerData ref=trailerReference(text(v,"url"));
+            if(ref!=null)refs.putIfAbsent(ref.getExtractorUrl(),ref);
+            if(refs.size()>=4)break;
+        }
+        TrailerData summary=trailerReference(summaryTrailer);
+        if(summary!=null)refs.putIfAbsent(summary.getExtractorUrl(),summary);
+        return new ArrayList<>(refs.values());
+    }
+    List<TrailerData> trailers(String client,String token,TrackingTitle target)throws Exception {
+        String id=target.getIds().get("trakt");
+        if(id==null||!id.matches("[0-9]+"))return new ArrayList<>();
+        String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id;
+        JSONArray videos;
+        try { videos=api(path+"/videos",client,token,null).array(); }
+        catch(Exception unavailable) { videos=new JSONArray(); }
+        List<TrailerData> result=trailerReferences(videos,Locale.getDefault().getLanguage(),null);
+        if(!result.isEmpty())return result;
+        JSONObject summary=api(path+"?extended=full",client,token,null).object();
+        return trailerReferences(videos,Locale.getDefault().getLanguage(),text(summary,"trailer"));
     }
     List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
         String id=title.getIds().get("trakt");

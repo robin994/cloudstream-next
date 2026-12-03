@@ -148,4 +148,7 @@
     <string name="next_preview_audio">Trailer audio</string>
     <string name="next_preview_muted">Muted</string>
     <string name="next_preview_sound">Sound on</string>
+    <string name="next_catalog_more_overview">More</string>
+    <string name="next_catalog_less_overview">Less</string>
+    <string name="next_preview_open">Open trailer</string>
 </resources>

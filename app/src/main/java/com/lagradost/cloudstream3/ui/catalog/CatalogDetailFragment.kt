@@ -1,6 +1,14 @@
 package com.lagradost.cloudstream3.ui.catalog
 
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.Drawable
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -101,7 +109,13 @@ class CatalogDetailFragment : Fragment() {
     private var previewButton: TextView? = null
     private var muteButton: TextView? = null
     private var previewMedia: PreviewMedia? = null
+    private var previewCandidates: List<PreviewMedia> = emptyList()
     private var previewAttempted = false
+    private var previewFallback: TextView? = null
+    private var previewState = PreviewState.IDLE
+    private var overviewExpanded = false
+    private var overviewLines = 3
+    private var overviewHasMore = false
     private var heroHeight = 0
     private var like: TextView? = null
     private var dislike: TextView? = null
@@ -151,6 +165,76 @@ class CatalogDetailFragment : Fragment() {
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10); topMargin = dp(8) }
         setOnClickListener { action() }
     }
+    private fun iconButton(res: Int, action: () -> Unit) = button(res, action = action).apply {
+        text = ""; contentDescription = getString(res); minHeight = dp(44); minimumWidth = dp(44)
+        setPadding(dp(9), dp(9), dp(9), dp(9)); textSize = 23f; maxLines = 1
+        layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(7); topMargin = dp(4) }
+        background = StateListDrawable().apply {
+            fun shape(color: Int, focus: Boolean = false, selected: Boolean = false) = GradientDrawable().apply {
+                setColor(color); cornerRadius = dp(23).toFloat()
+                if (focus || selected) setStroke(dp(if (focus) 3 else 2), if (selected) 0xff81d8d0.toInt() else Color.WHITE)
+            }
+            addState(intArrayOf(-android.R.attr.state_enabled), shape(0x44333333))
+            addState(intArrayOf(android.R.attr.state_focused, android.R.attr.state_selected), shape(0xff505050.toInt(),true,true))
+            addState(intArrayOf(android.R.attr.state_focused), shape(0xff404040.toInt(),true))
+            addState(intArrayOf(android.R.attr.state_selected), shape(0xff354b49.toInt(),selected=true))
+            addState(intArrayOf(), shape(0xbb282828.toInt()))
+        }
+    }
+    private fun inlineLink(res: Int, action: () -> Unit) = label(13f, Color.WHITE, true).apply {
+        setText(res); paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG; isFocusable = true; isClickable = true
+        minHeight = dp(32); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2),dp(2),dp(8),dp(2))
+        layoutParams = LinearLayout.LayoutParams(-2,-2)
+        setOnFocusChangeListener { _, focused -> setTextColor(if (focused) 0xff81d8d0.toInt() else Color.WHITE) }
+        setOnClickListener { action() }
+    }
+    private fun applyToggleIcon(view: TextView?, video: Boolean, enabled: Boolean, description: Int) {
+        view?.apply {
+            text = ""; contentDescription = getString(description); isSelected = enabled
+            val icon = PreviewToggleDrawable(video, enabled).apply { setBounds(0,0,dp(26),dp(26)) }
+            setCompoundDrawables(icon, null, null, null)
+        }
+    }
+    private class PreviewToggleDrawable(private val video: Boolean, private val enabled: Boolean) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap=Paint.Cap.ROUND; strokeJoin=Paint.Join.ROUND }
+        override fun draw(canvas: Canvas) {
+            canvas.save(); canvas.translate(bounds.left.toFloat(), bounds.top.toFloat()); canvas.scale(bounds.width()/24f,bounds.height()/24f)
+            paint.color = if (enabled) Color.WHITE else 0xffb0b0b0.toInt(); paint.style=Paint.Style.STROKE; paint.strokeWidth=if (enabled) 2.6f else 1.65f
+            if (video) {
+                canvas.drawRoundRect(2f,5f,15f,19f,2f,2f,paint)
+                canvas.drawPath(Path().apply { moveTo(15f,10f); lineTo(22f,6f); lineTo(22f,18f); lineTo(15f,14f) },paint)
+            } else {
+                canvas.drawPath(Path().apply { moveTo(3f,9f); lineTo(7f,9f); lineTo(12f,4f); lineTo(12f,20f); lineTo(7f,15f); lineTo(3f,15f); close() },paint)
+                canvas.drawArc(9f,7f,20f,17f,-55f,110f,false,paint)
+                canvas.drawArc(7f,3f,24f,21f,-55f,110f,false,paint)
+            }
+            if (!enabled) {
+                paint.color=0xff252525.toInt(); paint.strokeWidth=4.5f; canvas.drawLine(2f,2f,22f,22f,paint)
+                paint.color=0xffdddddd.toInt(); paint.strokeWidth=2f; canvas.drawLine(2f,2f,22f,22f,paint)
+            }
+            canvas.restore()
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha=alpha }
+        override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter=filter }
+        @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+    /** Measure the text separately: expanding the synopsis grows the hero instead of clipping it
+     * or letting the backdrop's intrinsic image dimensions dictate the scroll height. */
+    private class AdaptiveHero(context: android.content.Context) : FrameLayout(context) {
+        var caption: View? = null
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val content = caption
+            if (content == null || View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec); return
+            }
+            val params = content.layoutParams as FrameLayout.LayoutParams
+            val width = View.MeasureSpec.getSize(widthMeasureSpec)
+            params.width = (width * .56f).toInt()
+            content.measure(View.MeasureSpec.makeMeasureSpec(params.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val height = maxOf(minimumHeight, content.measuredHeight + params.topMargin + params.bottomMargin)
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        }
+    }
     private fun row() = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
     private fun column() = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
     private fun textSpace(view: TextView, top: Int) = view.apply { setPadding(0, dp(top), 0, 0) }
@@ -159,10 +243,11 @@ class CatalogDetailFragment : Fragment() {
         val item = read(arguments) ?: return TextView(ctx).apply { setText(R.string.next_catalog_no_titles) }
         val previousEntry = entry
         val currentProfile = DataStoreHelper.currentAccount
-        if (profile.isNotEmpty() && profile != currentProfile) { info = null; episodes = null; visibleSeason = null; seasonPage = 0; sourcePage = null; previewMedia = null }
+        if (profile.isNotEmpty() && profile != currentProfile) { info = null; episodes = null; visibleSeason = null; seasonPage = 0; sourcePage = null; previewMedia = null; previewCandidates = emptyList() }
         profile = currentProfile
         entry = previousEntry?.takeIf { old -> CatalogIdentity.same(old.media, item.media) || sourcePage != null } ?: item
         savedInstanceState?.let { data ->
+            overviewExpanded = data.getBoolean("overviewExpanded")
             coordinates = CatalogCoordinates(data.getInt("season", 1), data.getInt("episode", 1), data.getString("audio")?.let { runCatching { DubStatus.valueOf(it) }.getOrNull() })
             episodeTitle = data.getString("episodeTitle"); selectionChanged = data.getBoolean("selectionChanged")
         }
@@ -175,18 +260,23 @@ class CatalogDetailFragment : Fragment() {
         val root = ScrollView(ctx).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; setBackgroundColor(bg); clipToPadding = false }
         val body = column()
         root.addView(body, FrameLayout.LayoutParams(-1, -2))
-        val hero = FrameLayout(ctx).apply { setBackgroundColor(bg); clipChildren = false }
+        val hero = AdaptiveHero(ctx).apply { setBackgroundColor(bg); clipChildren = false }
         art = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; loadImage(item.backdropUrl ?: item.media.posterUrl) }
         hero.addView(art, FrameLayout.LayoutParams(-1, -1))
         val texture = TextureView(ctx).apply { alpha = 0f; visibility = View.GONE; isFocusable = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         hero.addView(texture, FrameLayout.LayoutParams(-1, -1))
-        preview = CatalogPreview(ctx.applicationContext, texture)
+        val embedSlot = FrameLayout(ctx).apply { visibility = View.GONE; clipChildren = true; setBackgroundColor(Color.BLACK) }
+        preview = CatalogPreview(ctx, texture, embedSlot) { state -> previewState = state; updatePreviewControls() }
         previewAttempted = false
-        hero.doOnLayout { heroHeight = it.height }
-        root.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (heroHeight > 0 && y > heroHeight / 2) stopPreview()
-            else if (oldY > heroHeight / 2 && y <= heroHeight / 2 && !previewAttempted) maybePreview()
-        }
+        hero.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> heroHeight = hero.height; preview?.viewportChanged() }
+        embedSlot.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> preview?.viewportChanged() }
+        root.setOnScrollChangeListener { _, _, _, _, _ -> preview?.viewportChanged(); if (!previewAttempted) maybePreview() }
+        val windowFocus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { preview?.viewportChanged() }
+        root.viewTreeObserver.addOnWindowFocusChangeListener(windowFocus)
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) { if (v.viewTreeObserver.isAlive) v.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocus) }
+        })
         if (wide) hero.addView(View(ctx).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(bg, 0xf0101010.toInt(), 0x90101010.toInt(), 0x00101010))
         }, FrameLayout.LayoutParams(-1, -1))
@@ -196,15 +286,15 @@ class CatalogDetailFragment : Fragment() {
         }
         hero.addView(back, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(20); marginStart = dp(if (wide) 36 else 16) })
         val previewControls = row()
-        previewButton = button(R.string.next_preview_enabled) {
+        previewButton = iconButton(R.string.next_preview_enabled) {
             val enabled = !CatalogPreviewPreferences.enabled(profile)
             CatalogPreviewPreferences.setEnabled(profile, enabled); updatePreviewControls()
             if (enabled) { previewAttempted = false; maybePreview() } else stopPreview()
-        }.apply { minHeight = dp(38); textSize = 12f }.also(previewControls::addView)
-        muteButton = button(R.string.next_preview_muted) {
+        }.also(previewControls::addView)
+        muteButton = iconButton(R.string.next_preview_muted) {
             val muted = !CatalogPreviewPreferences.muted(profile)
             CatalogPreviewPreferences.setMuted(profile, muted); preview?.mute(muted); updatePreviewControls()
-        }.apply { minHeight = dp(38); textSize = 12f }.also(previewControls::addView)
+        }.also(previewControls::addView)
         hero.addView(previewControls, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(12); marginEnd = dp(if (wide) 24 else 4) })
         val caption = column().apply { setPadding(dp(if (wide) 40 else 20), dp(8), dp(20), dp(if (wide) 28 else 12)) }
         titleView = label(if (wide) 36f else 29f, Color.WHITE, true).apply { maxLines = if (wide) 2 else 3; ellipsize = TextUtils.TruncateAt.END; letterSpacing = -0.02f; text = item.media.title }
@@ -212,13 +302,17 @@ class CatalogDetailFragment : Fragment() {
         metaView = textSpace(label(14f, 0xffd0d0d0.toInt(), true), 10).apply { maxLines = 3 }
         caption.addView(metaView)
         taglineView = textSpace(label(16f, 0xffd9d9d9.toInt(), true), 14).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; isVisible = false }
+        overviewLines = if (wide) 3 else 6
         overviewView = textSpace(label(15f, 0xffededed.toInt()), 12).apply {
-            maxLines = if (wide) 3 else 6; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(dp(2).toFloat(), 1f)
+            maxLines = if (overviewExpanded) Int.MAX_VALUE else overviewLines; ellipsize = if (overviewExpanded) null else TextUtils.TruncateAt.END
+            setLineSpacing(dp(2).toFloat(), 1f)
+            addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> updateOverviewLink() }
         }
-        val overviewButton = button(R.string.next_catalog_full_overview) {
-            val overview = info?.localizedOverview ?: sourcePage?.plot ?: info?.entry?.overview ?: entry?.overview
-            if (!overview.isNullOrBlank()) AlertDialog.Builder(ctx).setTitle(info?.localizedTitle ?: item.media.title).setMessage(overview).setPositiveButton(android.R.string.ok, null).show()
-        }.apply { textSize = 13f; minHeight = dp(36); isVisible = !item.overview.isNullOrBlank() }
+        val overviewButton = inlineLink(R.string.next_catalog_more_overview) {
+            overviewExpanded = !overviewExpanded
+            overviewView?.apply { maxLines = if (overviewExpanded) Int.MAX_VALUE else overviewLines; ellipsize = if (overviewExpanded) null else TextUtils.TruncateAt.END }
+            updateOverviewLink()
+        }.apply { isVisible = false }
         overviewAction = overviewButton
         val actions = row()
         play = button(R.string.next_catalog_play, true) { startPlayback() }.also { actions.addView(it, LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(10); topMargin = dp(8) }) }
@@ -238,16 +332,24 @@ class CatalogDetailFragment : Fragment() {
             updateActions()
         }.also { actions.addView(it, LinearLayout.LayoutParams(-2,-2).apply { topMargin = dp(8) }) }
         val tasteRow = row()
-        like = button(R.string.next_taste_like) { chooseTaste(true) }.also(tasteRow::addView)
-        dislike = button(R.string.next_taste_dislike) { chooseTaste(false) }.also(tasteRow::addView)
+        like = iconButton(R.string.next_taste_like) { chooseTaste(true) }.apply { text = "👍" }.also(tasteRow::addView)
+        dislike = iconButton(R.string.next_taste_dislike) { chooseTaste(false) }.apply { text = "👎" }.also(tasteRow::addView)
+        previewFallback = inlineLink(R.string.next_preview_open) {
+            previewMedia?.url?.let { url -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+        }.apply { isVisible = false }
         // Ratings stay in a compact second row; avoid stretching the Play control.
         // On wide screens the backdrop fills the right side; controls and synopsis remain readable on the left.
         if (wide) {
-            caption.addView(taglineView); caption.addView(overviewView); caption.addView(actions); caption.addView(extras)
-            hero.addView(caption, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM or Gravity.START))
-            hero.doOnLayout { caption.updateLayoutParams<FrameLayout.LayoutParams> { width = (hero.width * .59f).toInt() } }
-            val height = (resources.configuration.screenHeightDp * .98f).toInt().coerceIn(505, 720)
-            body.addView(hero, LinearLayout.LayoutParams(-1, dp(height)))
+            caption.addView(taglineView); caption.addView(overviewView); caption.addView(overviewButton); caption.addView(actions); caption.addView(extras)
+            caption.addView(tasteRow); caption.addView(previewFallback)
+            val width = resources.displayMetrics.widthPixels
+            hero.addView(caption, FrameLayout.LayoutParams((width * .56f).toInt(),-2,Gravity.BOTTOM or Gravity.START).apply { topMargin = dp(78) })
+            hero.caption = caption
+            val slotWidth = (width * .40f).toInt()
+            hero.addView(embedSlot, FrameLayout.LayoutParams(slotWidth, maxOf(dp(200),slotWidth*9/16), Gravity.TOP or Gravity.END).apply { topMargin=dp(84); marginEnd=dp(16) })
+            val height = (resources.configuration.screenHeightDp * .91f).toInt().coerceIn(450, 650)
+            hero.minimumHeight = dp(height)
+            body.addView(hero, LinearLayout.LayoutParams(-1, -2))
         } else {
             hero.addView(caption, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
             body.addView(hero, LinearLayout.LayoutParams(-1, dp((resources.configuration.screenWidthDp * .78f).toInt().coerceIn(260, 380))))
@@ -261,8 +363,9 @@ class CatalogDetailFragment : Fragment() {
                 selection?.updateLayoutParams<LinearLayout.LayoutParams> { width = 0; weight = 1f }
                 infoColumn.addView(extras)
             }
-            infoColumn.addView(taglineView); infoColumn.addView(overviewView); infoColumn.addView(overviewButton)
+            infoColumn.addView(taglineView); infoColumn.addView(overviewView); infoColumn.addView(overviewButton); infoColumn.addView(previewFallback)
             body.addView(infoColumn)
+            body.addView(embedSlot, LinearLayout.LayoutParams(-1, dp(maxOf(200,(resources.configuration.screenWidthDp * 9f /16).toInt()))))
         }
         val lower = column().apply { setPadding(dp(if (wide) 40 else 20), dp(8), dp(if (wide) 40 else 20), dp(28)) }
         status = textSpace(label(14f, 0xffbdbdbd.toInt()), 6).apply { isVisible = false }.also { if (wide) caption.addView(it) else lower.addView(it) }
@@ -270,7 +373,7 @@ class CatalogDetailFragment : Fragment() {
         spinner = ProgressBar(ctx).apply { isVisible = false }.also { progress.addView(it, LinearLayout.LayoutParams(dp(26),dp(26))) }
         cancel = button(android.R.string.cancel) { playback?.cancel(); setBusy(false); status?.isVisible = false }.apply { isVisible = false }.also { progress.addView(it) }
         if (wide) caption.addView(progress) else lower.addView(progress)
-        if (wide) { lower.addView(tasteRow); lower.addView(overviewButton) }
+
         if (item.media.kind != TrackingKind.MOVIE || arguments?.getBoolean("sourceKindUnknown") == true) {
             val panel = column().apply { setPadding(0, dp(12), 0, 0) }
             episodePanel = panel
@@ -305,7 +408,8 @@ class CatalogDetailFragment : Fragment() {
         metaView?.text = (metadata + genres).joinToString("  ·  ")
         taglineView?.apply { text = details?.tagline; isVisible = !details?.tagline.isNullOrBlank() }
         overviewView?.apply { text = details?.localizedOverview ?: source?.plot ?: data.overview ?: item.overview; isVisible = !text.isNullOrBlank() }
-        overviewAction?.isVisible = !overviewView?.text.isNullOrBlank()
+        overviewHasMore = false
+        overviewView?.post { updateOverviewLink() }
         attribution?.text = listOfNotNull(source?.apiName, TrackingRegistry.active(profile)?.name?.takeIf { details != null }).distinct().joinToString(" · ")
         sourceSelect?.text = getString(R.string.next_catalog_source_selected, arguments?.getString("sourceApi").orEmpty())
         updateActions(); updatePreviewControls()
@@ -370,8 +474,7 @@ class CatalogDetailFragment : Fragment() {
         remind?.isVisible = upcoming
         remind?.setText(if (ReleaseReminder.isSet(profile, item)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder)
         val opinion = TasteJournal.opinion(profile, item.media)
-        like?.text = (if (opinion == true) "✓  " else "") + getString(R.string.next_taste_like)
-        dislike?.text = (if (opinion == false) "✓  " else "") + getString(R.string.next_taste_dislike)
+        like?.text = "👍"; dislike?.text = "👎"
         like?.isSelected = opinion == true; dislike?.isSelected = opinion == false
         selection?.text = getString(R.string.next_catalog_episode_selection, coordinates.season, coordinates.episode)
         audio?.setText(when (coordinates.audio) { DubStatus.Subbed -> R.string.next_audio_sub; DubStatus.Dubbed -> R.string.next_audio_dub; else -> R.string.next_audio_all })
@@ -401,7 +504,7 @@ class CatalogDetailFragment : Fragment() {
             arguments?.putString("sourceApi", source.getString("api")); arguments?.putString("sourceUrl", source.getString("url"))
             arguments?.putBoolean("autoResume", false); arguments?.remove("resumeId"); arguments?.remove("sourceParent")
             sourceJob?.cancel(); sourceJob = null; sourcePage = null; infoJob?.cancel(); infoJob = null; info = null; episodeJob?.cancel(); episodes = null
-            stopPreview(); previewMedia = null; previewAttempted = false; loadSource()
+            stopPreview(); previewMedia = null; previewCandidates = emptyList(); previewAttempted = false; loadSource()
         }.setNegativeButton(android.R.string.cancel,null).show()
     }
     private fun loadSource() {
@@ -451,16 +554,27 @@ class CatalogDetailFragment : Fragment() {
             } catch (e: CancellationException) { throw e } catch (_: Exception) { status?.setText(R.string.next_catalog_no_playable) }
         }
     }
+    private fun updateOverviewLink() {
+        val text = overviewView ?: return
+        if (!overviewExpanded) {
+            val layout = text.layout
+            if (layout != null && layout.lineCount > 0) overviewHasMore = layout.getEllipsisCount(layout.lineCount-1)>0 || layout.lineCount>overviewLines
+        }
+        overviewAction?.apply {
+            isVisible = !text.text.isNullOrBlank() && (overviewExpanded || overviewHasMore)
+            setText(if (overviewExpanded) R.string.next_catalog_less_overview else R.string.next_catalog_more_overview)
+        }
+    }
     private fun updatePreviewControls() {
         val enabled = CatalogPreviewPreferences.enabled(profile)
-        previewButton?.setText(if (enabled) R.string.next_preview_on else R.string.next_preview_off)
-        muteButton?.isVisible = enabled
-        muteButton?.setText(if (CatalogPreviewPreferences.muted(profile)) R.string.next_preview_muted else R.string.next_preview_sound)
+        val muted = CatalogPreviewPreferences.muted(profile)
+        applyToggleIcon(previewButton, true, enabled, if (enabled) R.string.next_preview_on else R.string.next_preview_off)
+        applyToggleIcon(muteButton, false, !muted, if (muted) R.string.next_preview_muted else R.string.next_preview_sound)
+        previewFallback?.isVisible = enabled && previewState == PreviewState.UNAVAILABLE && previewMedia != null
     }
     private fun stopPreview() { previewJob?.cancel(); previewJob = null; preview?.release() }
     private fun maybePreview() {
         if (!isAdded || view == null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || playback?.isActive == true || !CatalogPreviewPreferences.enabled(profile) || previewAttempted || DataStoreHelper.currentAccount != profile) return
-        if (heroHeight > 0 && (view as? ScrollView)?.scrollY?.let { it > heroHeight / 2 } == true) return
         val item = entry ?: return
         val source = sourcePage
         val provider = TrackingRegistry.active(profile) as? CatalogTrailerProvider
@@ -471,20 +585,23 @@ class CatalogDetailFragment : Fragment() {
         previewJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 kotlinx.coroutines.delay(750)
-                val media = previewMedia ?: withContext(Dispatchers.IO) {
+                val candidates = previewCandidates.ifEmpty { withContext(Dispatchers.IO) {
                     val trailers = source?.trailers.orEmpty().ifEmpty {
                         if (provider != null && TrackingRegistry.active(profile) === provider) runCatching { provider.trailers(identity, item.media) }.getOrDefault(emptyList()) else emptyList()
                     }
-                    CatalogPreviewResolver.find(trailers)
+                    CatalogPreviewResolver.candidates(trailers)
+                } }
+                if (CatalogPreviewPreferences.enabled(profile) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && playback?.isActive != true && DataStoreHelper.currentAccount == profile) {
+                    previewCandidates = candidates
+                    previewMedia = candidates.firstOrNull { it.youtubeId != null } ?: candidates.firstOrNull()
+                    if (candidates.isNotEmpty()) preview?.start(candidates, CatalogPreviewPreferences.muted(profile))
+                    else { previewState=PreviewState.UNAVAILABLE; updatePreviewControls() }
                 }
-                if (media != null && CatalogPreviewPreferences.enabled(profile) && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && playback?.isActive != true && DataStoreHelper.currentAccount == profile) {
-                    previewMedia = media; preview?.start(media, CatalogPreviewPreferences.muted(profile))
-                }
-            } catch (e: CancellationException) { throw e } catch (_: Exception) { preview?.release() }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { preview?.release(); previewState=PreviewState.UNAVAILABLE; updatePreviewControls() }
         }
     }
-    override fun onResume() { super.onResume(); maybePreview() }
-    override fun onPause() { stopPreview(); super.onPause() }
+    override fun onResume() { super.onResume(); view?.post { if (isAdded) { maybePreview(); preview?.viewportChanged() } } }
+    override fun onPause() { stopPreview(); previewAttempted=false; super.onPause() }
     private fun chooseAudio() {
         val values = listOf(null, DubStatus.Subbed, DubStatus.Dubbed)
         AlertDialog.Builder(requireContext()).setTitle(R.string.next_audio_all)
@@ -627,11 +744,12 @@ class CatalogDetailFragment : Fragment() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("overviewExpanded", overviewExpanded)
         outState.putInt("season", coordinates.season); outState.putInt("episode", coordinates.episode)
         outState.putString("audio", coordinates.audio?.name); outState.putString("episodeTitle", episodeTitle); outState.putBoolean("selectionChanged", selectionChanged)
     }
     override fun onDestroyView() {
-        stopPreview(); preview = null; previewButton = null; muteButton = null; like = null; dislike = null; sourceSelect = null
+        stopPreview(); preview = null; previewButton = null; muteButton = null; previewFallback = null; like = null; dislike = null; sourceSelect = null
         sourceJob?.cancel(); sourceJob = null
         playback?.cancel(); episodeJob?.cancel(); infoJob?.cancel(); playback = null; episodeJob = null; infoJob = null
         play = null; save = null; selection = null; audio = null; remind = null; status = null; spinner = null; cancel = null
