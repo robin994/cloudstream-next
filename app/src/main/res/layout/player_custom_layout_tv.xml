@@ -54,7 +54,7 @@
                     android:shadowDy="2"
                     android:shadowRadius="4"
                     android:textColor="@android:color/white"
-                    android:textSize="30sp"
+                    android:textSize="34sp"
                     android:textStyle="bold"
                     tools:text="Zootopia 2" />
             </FrameLayout>
@@ -66,7 +66,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:maxLines="2"
-                android:textColor="#B3FFFFFF"
+                android:textColor="#D0FFFFFF"
                 android:textSize="14sp"
                 tools:text="Animation • Action • Adventure • 2025 • ⭐ 7.6" />
 
@@ -76,7 +76,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
-                android:lineSpacingExtra="8dp"
+                android:lineSpacingExtra="4dp"
                 android:maxLines="5"
                 android:shadowColor="@android:color/black"
                 android:shadowDx="2"

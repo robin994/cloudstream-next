@@ -12,7 +12,7 @@
     android:nextFocusRight="@id/download_button"
     app:cardBackgroundColor="?attr/boxItemBackground"
 
-    app:cardCornerRadius="@dimen/rounded_image_radius">
+    app:cardCornerRadius="10dp">
 
     <LinearLayout
         android:id="@+id/episode_holder"

@@ -381,7 +381,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             }
         }
 
-        fun Context.selectHomepage(selectedApiName: String?, callback: (String) -> Unit) {
+        fun Context.selectHomepage(selectedApiName: String?, browseTypes: Set<TvType>? = null, callback: (String) -> Unit) {
             val validAPIs = filterProviderByPreferredMedia().toMutableList()
 
             validAPIs.add(0, randomApi)
@@ -409,7 +409,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                 var currentApiName = selectedApiName
 
                 var currentValidApis: MutableList<MainAPI> = mutableListOf()
-                val preSelectedTypes = DataStoreHelper.homePreference.toMutableList()
+                val preSelectedTypes = (browseTypes?.toList() ?: DataStoreHelper.homePreference).toMutableList()
 
                 binding.cancelBtt.setOnClickListener {
                     dialog.dismissSafe()
@@ -479,7 +479,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                 }
 
                 fun updateList() {
-                    DataStoreHelper.homePreference = preSelectedTypes
+                    if (browseTypes == null) DataStoreHelper.homePreference = preSelectedTypes
                     val pinnedp = DataStoreHelper.pinnedProviders.toList()
                     pinnedphashset = pinnedp.toHashSet()
                     arrayAdapter.clear()
@@ -492,7 +492,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                                 if (it.supportedTypes.all { type -> type == TvType.NSFW }) return@filter false
                             }
 
-                            it.hasMainPage && (isPinned || it.supportedTypes.any(
+                            it.hasMainPage && (preSelectedTypes.isEmpty() || (isPinned && browseTypes == null) || it.supportedTypes.any(
                                 preSelectedTypes::contains
                             ))
                         }
@@ -620,7 +620,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
     }
 
     private val apiChangeClickListener = View.OnClickListener { view ->
-        view.context.selectHomepage(currentApiName) { api ->
+        view.context.selectHomepage(currentApiName, homeViewModel.browseFilter.value?.category?.types?.takeIf { it.isNotEmpty() }) { api ->
             homeViewModel.loadAndCancel(api, forceReload = true, fromUI = true)
         }
         /*val validAPIs = view.context?.filterProviderByPreferredMedia()?.toMutableList() ?: mutableListOf()
@@ -698,7 +698,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             homeMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             homeMasterRecycler.adapter = homeMasterAdapter
 
-            homeApiFab.isVisible = isLayout(PHONE)
+            homeApiFab.isGone = true
+            homeApiHolder.isGone = true
 
             homePreviewReloadProvider.setOnClickListener {
                 homeViewModel.loadAndCancel(
@@ -760,50 +761,15 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                             }
                         }
                     } else {
-                        // Header scrolling is only relevant to TV/Emulator
-
-                        val view = recyclerView.findViewHolderForAdapterPosition(0)?.itemView
-                        val scrollParent = binding.homeApiHolder
-
-                        if (view == null) {
-                            // The first view is not visible, so we can assume we have scrolled past it
-                            scrollParent.isVisible = false
-                        } else {
-                            // A bit weird, but this is a major limitation we are working around here
-                            // 1. We cant have a real parent to the recyclerview as android cant layout that without lagging
-                            // 2. We cant put the view in the recyclerview, as it should always be shown
-                            // 3. We cant mirror the view in the recyclerview as then it causes focus issues when swaping out the mirror view
-                            //
-                            // This means that if we want to have a parent view to the recyclerview we are out of luck
-                            // Instead this uses getLocationInWindow to calculate how much the view should be scrolled
-                            // as recyclerView has no scrollY (always 0)
-                            //
-                            // Then it manually "scrolls" it to the correct position
-                            //
-                            // Hopefully getLocationInWindow acts correctly on all devices
-                            val rect = IntArray(2)
-                            view.getLocationInWindow(rect)
-                            scrollParent.isVisible = true
-                            scrollParent.translationY = rect[1].toFloat() - 60.toPx
-
-                            // Move the TV layout real time clock out of the way too
-                            // We check if we have the correct layout and if the clock is enabled
-                            if(isLayout(TV) && binding.homeClock.isVisible) {
-                                val scrollParent = binding.homeClock
-
-                                val rect = IntArray(2)
-                                view.getLocationInWindow(rect)
-                                scrollParent.isVisible = true
-                                scrollParent.translationY = rect[1].toFloat() - 60.toPx
-                            }
-                        }
+                        // Keep the source selector in the persistent application header.
+                        binding.homeApiHolder.isGone = true
                     }
                     super.onScrolled(recyclerView, dx, dy)
-                    updateTvRailFocus()
+                    updateTopNavigationFocus()
                 }
             })
 
-            homeMasterRecycler.doOnLayout { updateTvRailFocus() }
+            homeMasterRecycler.doOnLayout { updateTopNavigationFocus() }
 
         }
 
@@ -978,27 +944,9 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         }*/
     }
 
-    private fun updateTvRailFocus() {
+    private fun updateTopNavigationFocus() {
         if (!isLayout(TV or EMULATOR)) return
-        // home_api_holder is glued to the header row's top by the mirror logic in
-        // the scroll listener above. Only target the provider button while the
-        // holder is actually on screen; once the header scrolls off (y < 0) let
-        // the rail fall back to default focus search so RIGHT enters content rows
-        val holder = binding?.homeApiHolder
-        val target =
-            if (holder != null && holder.isVisible && holder.y >= 0f) R.id.home_change_api
-            else View.NO_ID
-        val rail = activity?.findViewById<View>(R.id.nav_rail_view) ?: return
-        rail.nextFocusRightId = target
-        for (focusView in arrayOf(
-            R.id.navigation_downloads,
-            R.id.navigation_home,
-            R.id.navigation_search,
-            R.id.navigation_library,
-            R.id.navigation_settings,
-        )) {
-            rail.findViewById<View>(focusView)?.nextFocusRightId = target
-        }
+        binding?.homeApiHolder?.isGone = true
     }
 
     private fun handleTvBackPress(helper: BackPressedCallbackHelper.CallbackHelper) {
@@ -1026,15 +974,16 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             isInsideRecycler -> {
                 binding?.homeMasterRecycler?.scrollToPosition(0)
                 // Defer focus request until after scroll ends
-                binding?.homeChangeApi?.post {
-                    binding?.homeChangeApi?.requestFocus()
+                activity?.findViewById<View>(R.id.next_source)?.post {
+                    activity?.findViewById<View>(R.id.next_source)?.requestFocus()
                 }
             }
             // Case 2: Focus is on plugin selector or nearby buttons -> Move to home navigation
+            currentFocus.id == R.id.next_source ||
             currentFocus.id == R.id.home_change_api ||
             currentFocus.id == R.id.home_preview_reload_provider ||
             currentFocus.id == R.id.home_preview_search_button -> {
-                activity?.findViewById<View>(R.id.navigation_home)?.requestFocus()
+                activity?.findViewById<View>(R.id.next_nav_home)?.requestFocus()
             }
             // Case 3: Any other location -> Use default back behavior
             else -> helper.runDefault()

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="next_source_label">Fonte</string>
+    <string name="next_search_sources">Sorgenti ricerca</string>
+    <string name="next_source_actions">Azioni sorgente</string>
+    <string name="next_browse_all">Per te</string>
+    <string name="next_live">Live</string>
+    <string name="next_audio_all">Tutti gli audio</string>
+    <string name="next_audio_dub">Dub</string>
+    <string name="next_audio_sub">Sub</string>
+    <string name="next_filtered_empty">Nessun titolo corrispondente nel catalogo caricato. Prova una fonte o un filtro diverso.</string>
+    <string name="next_search_empty">Nessun risultato corrispondente ai filtri.</string>
+    <string name="next_select_source">Scegli fonte</string>
+    <string name="next_open_source_settings">Impostazioni sorgente</string>
+    <string name="next_source_search">Cerca in questa fonte</string>
+</resources>

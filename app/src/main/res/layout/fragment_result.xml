@@ -339,7 +339,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:visibility="gone"
-                            app:cardCornerRadius="@dimen/rounded_image_radius">
+                            app:cardCornerRadius="8dp">
 
                             <ImageView
                                 android:id="@+id/result_poster"
@@ -364,7 +364,7 @@
                                 android:layout_marginBottom="5dp"
                                 android:maxLines="2"
                                 android:textColor="?attr/textColor"
-                                android:textSize="26sp"
+                                android:textSize="27sp"
                                 android:textStyle="bold"
                                 tools:text="The Perfect Run The Perfect Run" />
 
@@ -420,7 +420,8 @@
                                 android:layout_height="match_parent">
 
                                 <TextView
-                                    android:id="@+id/result_description"
+                                    android:lineSpacingExtra="3dp"
+            android:id="@+id/result_description"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:ellipsize="end"
@@ -693,7 +694,8 @@
                             tools:visibility="visible">
 
                             <LinearLayout
-                                android:id="@+id/result_play_parent"
+                                android:paddingVertical="4dp"
+            android:id="@+id/result_play_parent"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginVertical="5dp">

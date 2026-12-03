@@ -34,12 +34,12 @@ internal object CloudStreamPalette {
     val PrimaryDark = Color(0xFF184B45)
     val Ongoing = Color(0xFFF53B66)
 
-    val DarkPrimaryGrayBg = Color(0xFF202C30)
-    val DarkBlackBg = Color(0xFF101416)
-    val DarkIconGrayBg = Color(0xFF182125)
-    val DarkBoxItemBg = Color(0xFF1B2529)
-    val DarkText = Color(0xFFF1F5F4)
-    val DarkGrayText = Color(0xFFA4B4B8)
+    val DarkPrimaryGrayBg = Color(0xFF232323)
+    val DarkBlackBg = Color(0xFF121212)
+    val DarkIconGrayBg = Color(0xFF1C1C1C)
+    val DarkBoxItemBg = Color(0xFF292929)
+    val DarkText = Color(0xFFF5F5F5)
+    val DarkGrayText = Color(0xFFB3B3B3)
     val DarkIcon = Color(0xFF9BA0A6)
 
     // Amoled

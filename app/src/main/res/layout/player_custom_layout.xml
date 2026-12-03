@@ -47,7 +47,7 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
                     android:textColor="@android:color/white"
-                    android:textSize="30sp"
+                    android:textSize="24sp"
                     android:textStyle="bold"
                     android:maxLines="2"
                     android:ellipsize="end"
@@ -60,7 +60,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:textColor="#B3FFFFFF"
+                android:textColor="#D0FFFFFF"
                 android:textSize="14sp"
                 android:maxLines="2"
                 tools:text="Animation • Action • Adventure • 2025 • ⭐ 7.6"/>
@@ -73,7 +73,7 @@
                 android:layout_marginTop="20dp"
                 android:textColor="#E6FFFFFF"
                 android:textSize="16sp"
-                android:lineSpacingExtra="8dp"
+                android:lineSpacingExtra="4dp"
                 android:maxLines="5"
                 tools:text="Brave rabbit cop Judy Hopps and her friend, the fox Nick Wilde, team up again to crack a new case."/>
 

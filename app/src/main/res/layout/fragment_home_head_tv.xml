@@ -6,7 +6,7 @@
     android:id="@+id/home_header"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="60dp"
+    android:layout_marginTop="0dp"
     android:orientation="vertical">
 
     <View
@@ -34,7 +34,7 @@
             <androidx.cardview.widget.CardView
                 android:id="@+id/home_preview_info_btt"
                 android:layout_width="match_parent"
-                android:layout_height="340dp"
+                android:layout_height="310dp"
                 android:layout_marginStart="18dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginEnd="18dp"
@@ -44,7 +44,7 @@
                 android:foreground="@drawable/outline_drawable"
                 android:nextFocusLeft="@id/home_preview_hidden_prev_focus"
                 android:nextFocusRight="@id/home_preview_hidden_next_focus"
-                android:nextFocusUp="@id/home_change_api"
+                android:nextFocusUp="@id/next_source"
                 android:nextFocusDown="@id/home_watch_child_recyclerview"
 
                 app:cardCornerRadius="@dimen/rounded_image_radius">
@@ -69,7 +69,7 @@
                     android:layout_marginStart="@dimen/navbar_width"
                     android:gravity="bottom"
                     android:orientation="vertical"
-                    android:padding="28dp">
+                    android:padding="24dp">
 
                     <ImageView
                         android:id="@+id/home_background_poster_watermark_badge_holder"
@@ -89,8 +89,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
                         android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textSize="32sp"
+                        android:maxLines="2"
+                        android:textSize="36sp"
                         android:textStyle="bold"
                         android:shadowColor="#B0000000"
                         android:shadowDx="0"
@@ -138,13 +138,14 @@
                     </LinearLayout>
 
                     <TextView
-                        android:id="@+id/home_preview_description"
+                        android:maxWidth="540dp"
+            android:id="@+id/home_preview_description"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
                         android:maxLines="3"
                         android:paddingBottom="5dp"
-                        android:textSize="17sp"
+                        android:textSize="15sp"
                         android:textColor="@color/textColor"
                         android:shadowColor="#B0000000"
                         android:shadowDx="0"
@@ -153,7 +154,8 @@
                         tools:text="very nice tv series" />
 
                     <TextView
-                        android:id="@+id/home_preview_cast"
+                        android:maxWidth="540dp"
+            android:id="@+id/home_preview_cast"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
@@ -166,8 +168,21 @@
                     <com.google.android.material.chip.ChipGroup
                         android:id="@+id/home_preview_tags"
                         style="@style/ChipParent"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/next_hero_action"
+                        android:paddingHorizontal="18dp"
+                        android:paddingVertical="9dp"
+                        android:text="@string/home_info"
+                        android:textColor="#121212"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:importantForAccessibility="no" />
                 </LinearLayout>
 
             </androidx.cardview.widget.CardView>
@@ -273,7 +288,7 @@
                 android:layout_gravity="top|start"
                 android:layout_marginStart="@dimen/navbar_width"
                 android:minWidth="150dp"
-                android:nextFocusLeft="@id/nav_rail_view"
+
                 android:nextFocusDown="@id/home_preview_play_btt" />
 
             <ImageView
@@ -308,7 +323,7 @@
              android:backgroundTint="@color/white_attr_20"
              android:minWidth="150dp"
              android:nextFocusUp="@id/home_preview_play_btt"
-             android:nextFocusLeft="@id/nav_rail_view"
+
              android:nextFocusDown="@id/home_watch_child_recyclerview" />
      </FrameLayout>-->
 
@@ -385,7 +400,7 @@
                     android:layout_marginStart="@dimen/navbar_width"
 
                     android:descendantFocusability="afterDescendants"
-                    android:nextFocusLeft="@id/navigation_home"
+
                     android:nextFocusUp="@id/home_watch_child_recyclerview"
                     android:nextFocusDown="@id/home_bookmarked_child_recyclerview"
                     android:orientation="horizontal">
@@ -395,7 +410,7 @@
                         style="@style/ChipFilled"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:nextFocusLeft="@id/navigation_home"
+
                         android:nextFocusRight="@id/home_plan_to_watch_btt"
 
                         android:nextFocusUp="@id/home_watch_child_recyclerview"
@@ -470,7 +485,7 @@
             android:clipToPadding="false"
 
             android:descendantFocusability="afterDescendants"
-            android:nextFocusLeft="@id/navigation_home"
+
             android:nextFocusUp="@id/home_type_holder"
 
             android:nextFocusDown="@id/home_child_recyclerview"

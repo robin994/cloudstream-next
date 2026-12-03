@@ -47,7 +47,10 @@ class LayoutChecks(unittest.TestCase):
                 def bindings(tree):
                     return Counter((node.get(ANDROID + "id"), node.tag) for node in tree.iter()
                                    if node.get(ANDROID + "id"))
-                self.assertEqual(bindings(original), bindings(current))
+                before, after = bindings(original), bindings(current)
+                self.assertFalse(before - after, "Original IDs and widget types must remain")
+                allowed = {("@id/next_top_bar", "com.lagradost.cloudstream3.ui.next.NextNavigationBar")}
+                self.assertTrue(set(after - before).issubset(allowed))
 
     def test_search_overlay_below_header(self):
         for name in ("fragment_search", "fragment_search_tv"):
@@ -95,11 +98,13 @@ class LayoutChecks(unittest.TestCase):
                 self.assertIsNotNone(match)
                 self.assertEqual(colors[xml], "#" + match.group(1).upper())
 
-    def test_tv_rail_and_action_strip(self):
-        rail = by_id(layout("activity_main_tv"), "nav_rail_view")
-        self.assertEqual(rail.get(APP + "labelVisibilityMode"), "labeled")
-        self.assertEqual(rail.get(ANDROID + "maxWidth"), "@dimen/next_tv_rail_width")
-        self.assertEqual(rail.get(ANDROID + "minWidth"), "@dimen/next_tv_rail_width")
+    def test_top_navigation_and_action_strip(self):
+        for name in ("activity_main", "activity_main_tv"):
+            screen = layout(name)
+            self.assertEqual(by_id(screen, "nav_rail_view").get(ANDROID + "visibility"), "gone")
+            self.assertEqual(by_id(screen, "nav_view").get(ANDROID + "visibility"), "gone")
+            self.assertEqual(by_id(screen, "nav_host_fragment").get(APP + "layout_constraintTop_toBottomOf"), "@id/next_top_bar")
+            self.assertEqual(by_id(screen, "nav_host_fragment").get(APP + "layout_constraintStart_toStartOf"), "parent")
         tree = layout("fragment_result_tv")
         actions = by_id(tree, "result_play_parent")
         parent = next(node for node in tree.iter() if actions in list(node))

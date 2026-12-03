@@ -12,7 +12,7 @@
     <com.google.android.material.appbar.AppBarLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="?attr/primaryGrayBackground">
+        android:background="?attr/primaryBlackBackground">
         <!--
         For Scroll add to LinearLayout
         app:layout_scrollFlags="scroll|enterAlways"
@@ -35,7 +35,7 @@
                 android:contentDescription="@string/cancel"
                 android:padding="8dp"
                 android:layout_gravity="center_vertical"
-                android:nextFocusLeft="@id/navigation_downloads"
+
                 app:tint="?attr/white" />
 
             <Button
@@ -81,7 +81,7 @@
             android:baselineAligned="false"
             android:focusable="true"
             android:foreground="@drawable/outline_drawable"
-            android:nextFocusLeft="@id/navigation_downloads"
+
             android:nextFocusRight="@id/download_stream_button_tv"
             android:nextFocusDown="@id/download_list"
             android:orientation="horizontal">
@@ -307,7 +307,7 @@
             android:clipToPadding="false"
             android:descendantFocusability="afterDescendants"
             android:nextFocusUp="@id/download_stream_button_tv"
-            android:nextFocusLeft="@id/navigation_downloads"
+
             android:nextFocusDown="@id/download_queue_button"
             android:tag="@string/tv_no_focus_tag"
             tools:listitem="@layout/download_header_episode" />

@@ -22,7 +22,7 @@
                 android:id="@+id/download_queue_toolbar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="?attr/primaryGrayBackground"
+                android:background="?attr/primaryBlackBackground"
                 android:paddingTop="@dimen/navbar_height"
                 app:layout_scrollFlags="scroll|enterAlways"
                 app:menu="@menu/download_queue"
@@ -42,7 +42,7 @@
                 android:id="@+id/download_queue_list"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:nextFocusLeft="@id/navigation_downloads"
+
                 android:nextFocusUp="@id/download_queue_toolbar"
                 android:padding="10dp"
                 app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"

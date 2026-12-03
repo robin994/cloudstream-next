@@ -22,6 +22,7 @@ import android.view.WindowManager
 import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.annotation.IdRes
@@ -106,6 +107,9 @@ import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.account.AccountHelper.showAccountSelectLinear
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_NAVIGATE_TO
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
+import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.getDisplayName
+import com.lagradost.cloudstream3.ui.next.NextNavigationBar
+import com.lagradost.cloudstream3.ui.next.BrowseCategory
 import com.lagradost.cloudstream3.ui.library.LibraryViewModel
 import com.lagradost.cloudstream3.ui.player.BasicLink
 import com.lagradost.cloudstream3.ui.player.GeneratorPlayer
@@ -557,19 +561,17 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         }*/
 
         binding?.apply {
-            navRailView.isVisible = isNavVisible && isLandscape()
-            navView.isVisible = isNavVisible && !isLandscape()
-            navHostFragment.apply {
-                val marginPx = resources.getDimensionPixelSize(
-                    if (isLayout(TV or EMULATOR)) R.dimen.next_tv_rail_width
-                    else R.dimen.nav_rail_view_width
-                )
-                layoutParams =
-                    (navHostFragment.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                        marginStart =
-                            if (isNavVisible && isLandscape() && isLayout(TV or EMULATOR)) marginPx else 0
-                    }
+            // The new shared header is the only visible primary navigation.
+            navRailView.isGone = true
+            navView.isGone = true
+            nextTopBar.isVisible = isNavVisible
+            val primary = when (destination.id) {
+                R.id.navigation_home, R.id.navigation_search, R.id.navigation_library -> destination.id
+                R.id.navigation_downloads, R.id.navigation_download_child, R.id.navigation_download_queue -> R.id.navigation_downloads
+                else -> R.id.navigation_settings
             }
+            nextTopBar.selectDestination(primary)
+            navHostFragment.layoutParams = (navHostFragment.layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = 0 }
 
             /**
              * We need to make sure if we return to a sub-fragment,
@@ -761,35 +763,6 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
 
         // Check if we are already at the selected destination
         if (navController.currentDestination?.id == destinationId) return false
-
-        // Make all nav buttons focus on this specific view when nextFocusRightId
-        val targetView = when (destinationId) {
-            // Please note that if R.id.navigation_home is readded, then it will only take affect when
-            // navigation to home for the second time as onNavDestinationSelected will not get called
-            // when first loading up the app
-
-            // R.id.navigation_home -> R.id.home_preview_change_api
-            R.id.navigation_search -> R.id.main_search
-            R.id.navigation_library -> R.id.main_search
-            R.id.navigation_downloads -> R.id.download_appbar
-            else -> null
-        }
-        if (targetView != null && isLayout(TV or EMULATOR)) {
-            val fromView = binding?.navRailView
-            if (fromView != null) {
-                fromView.nextFocusRightId = targetView
-
-                for (focusView in arrayOf(
-                    R.id.navigation_downloads,
-                    R.id.navigation_home,
-                    R.id.navigation_search,
-                    R.id.navigation_library,
-                    R.id.navigation_settings,
-                )) {
-                    fromView.findViewById<View?>(focusView)?.nextFocusRightId = targetView
-                }
-            }
-        }
 
         val builder = NavOptions.Builder().setLaunchSingleTop(true).setRestoreState(true)
             .setEnterAnim(R.anim.enter_anim)
@@ -1289,20 +1262,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         }
 
         binding?.apply {
-            fixSystemBarsPadding(
-                navView,
-                heightResId = R.dimen.nav_view_height,
-                padTop = false,
-                overlayCutout = false
-            )
-
-            fixSystemBarsPadding(
-                navRailView,
-                widthResId = if (isLayout(TV or EMULATOR)) R.dimen.next_tv_rail_width
-                else R.dimen.nav_rail_view_width,
-                padRight = false,
-                padTop = false
-            )
+            fixSystemBarsPadding(nextTopBar, padBottom = false, padLeft = false, padRight = false)
 
             composeView.apply {
                 setContent {
@@ -1842,6 +1802,46 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             }
         }
 
+        // Reuse the real CloudStream destinations and callbacks; the old menu views
+        // remain hidden solely for compatibility with upstream navigation/deep links.
+        binding?.nextTopBar?.apply {
+            val home = ViewModelProvider(this@MainActivity)[HomeViewModel::class.java]
+            onNavigate = { destination ->
+                binding?.navView?.menu?.findItem(destination)?.let { item ->
+                    onNavDestinationSelected(item, navController)
+                }
+            }
+            onSource = {
+                val id = if (navController.currentDestination?.id == R.id.navigation_search)
+                    R.id.search_filter else R.id.home_change_api
+                binding?.navHostFragment?.findViewById<View>(id)?.performClick()
+            }
+            onActions = { anchor ->
+                val host = binding?.navHostFragment
+                val entries = listOf(
+                    R.id.home_preview_reload_provider to R.string.reload_provider,
+                    R.id.home_preview_settings_button to R.string.next_open_source_settings,
+                    R.id.home_preview_search_button to R.string.next_source_search,
+                    (if (isLayout(PHONE)) R.id.home_random else R.id.home_random_button_tv) to R.string.home_random
+                )
+                PopupMenu(this@MainActivity, anchor).apply {
+                    entries.forEach { (id, label) ->
+                        val action = host?.findViewById<View>(id)
+                        if (action?.isVisible == true) menu.add(0, id, 0, label)
+                    }
+                    setOnMenuItemClickListener { item -> host?.findViewById<View>(item.itemId)?.performClick() == true }
+                    if (menu.size() > 0) show()
+                }
+            }
+            onProfile = { showAccountSelectLinear() }
+            onFilter = { filter -> home.setBrowseFilter(filter) }
+            observe(home.apiName) { setSourceName(this@MainActivity.getDisplayName(it)) }
+            observe(home.browseFilter) { setFilter(it) }
+            observe(home.page) { result ->
+                setHomeEmpty(result is Resource.Success && result.value.values.all { it.list.list.isEmpty() })
+            }
+        }
+
         // Navigation button long click functionality to scroll to top
         for (view in listOf(binding?.navView, binding?.navRailView)) {
             view?.findViewById<View?>(R.id.navigation_home)?.setOnLongClickListener {
@@ -1885,6 +1885,14 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     ?: binding?.root?.findViewById(R.id.download_child_list)
                 recycler?.smoothScrollToPosition(0)
                 return@setOnLongClickListener recycler != null
+            }
+        }
+
+        binding?.nextTopBar?.let { header ->
+            NextNavigationBar.navigation.forEach { (id, destination, _) ->
+                header.findViewById<View>(id)?.setOnLongClickListener {
+                    binding?.navView?.findViewById<View>(destination)?.performLongClick() == true
+                }
             }
         }
 

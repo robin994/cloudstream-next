@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="colorPrimary">#287A70</color>
-    <color name="nextFocusColor">#78DCC9</color>
+    <color name="nextFocusColor">#FFFFFF</color>
     <color name="colorPrimarySecond">@color/colorPrimary</color>
-    <color name="colorSearch">#263236</color> <!--#3444D1 @color/itemBackground-->
+    <color name="colorSearch">#303030</color> <!--#3444D1 @color/itemBackground-->
     <color name="colorOngoing">#F53B66</color> <!--FF8181-->
     <color name="colorPrimaryDark">#184B45</color>
     <color name="colorAccent">#287A70</color> <!-- 818fff-->
 
-    <color name="primaryGrayBackground">#202C30</color> <!--0f0f10 0E0E10 303135 2B2C30-->
-    <color name="primaryBlackBackground">#101416</color> <!--1C1C20 191a1f 19181E 202125 1C1C20-->
-    <color name="iconGrayBackground">#182125</color> <!--141419 202125-->
-    <color name="boxItemBackground">#1B2529</color> <!-- 17171B 1B1B20-->
+    <color name="primaryGrayBackground">#232323</color> <!--0f0f10 0E0E10 303135 2B2C30-->
+    <color name="primaryBlackBackground">#121212</color> <!--1C1C20 191a1f 19181E 202125 1C1C20-->
+    <color name="iconGrayBackground">#1C1C1C</color> <!--141419 202125-->
+    <color name="boxItemBackground">#292929</color> <!-- 17171B 1B1B20-->
 
-    <color name="textColor">#F1F5F4</color> <!--FFF-->
-    <color name="grayTextColor">#A4B4B8</color> <!-- 5e5f62-->
+    <color name="textColor">#F5F5F5</color> <!--FFF-->
+    <color name="grayTextColor">#B3B3B3</color> <!-- 5e5f62-->
     <color name="grayShimmer">#DCDCDC</color> <!-- 5e5f62-->
 
     <color name="searchColorTransparent">#1AFFFFFF</color> <!--DADADA-->

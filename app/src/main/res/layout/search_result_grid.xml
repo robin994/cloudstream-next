@@ -15,11 +15,11 @@
         android:id="@+id/background_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_margin="4dp"
+        android:layout_margin="5dp"
         android:layout_marginBottom="4dp"
         android:elevation="2dp"
         app:cardBackgroundColor="?attr/primaryGrayBackground"
-        app:cardCornerRadius="@dimen/rounded_image_radius">
+        app:cardCornerRadius="8dp">
 
         <ImageView
             android:id="@+id/imageView"
@@ -99,17 +99,18 @@
                 style="@style/EpisodeTextButton"
                 android:layout_gravity="center"/>
             <TextView
-                android:id="@+id/imageText"
+                android:textSize="13sp"
+            android:id="@+id/imageText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom"
                 android:ellipsize="end"
-                android:gravity="center"
+                android:gravity="start"
                 android:maxLines="2"
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp"
                 android:textColor="@color/textColor"
-                android:textStyle="bold"
+                android:textStyle="normal"
                 tools:text="The Perfect Run" />
         </LinearLayout>
     </androidx.cardview.widget.CardView>

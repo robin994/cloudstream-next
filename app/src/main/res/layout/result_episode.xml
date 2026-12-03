@@ -10,7 +10,7 @@
 
     android:nextFocusRight="@id/download_button"
     app:cardBackgroundColor="@color/transparent"
-    app:cardCornerRadius="@dimen/rounded_image_radius"
+    app:cardCornerRadius="10dp"
     app:cardElevation="0dp"
     android:foreground="@drawable/outline_drawable"
     >

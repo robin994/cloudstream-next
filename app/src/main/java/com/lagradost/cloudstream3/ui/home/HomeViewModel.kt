@@ -24,6 +24,7 @@ import com.lagradost.cloudstream3.mvvm.launchSafe
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.APIRepository
+import com.lagradost.cloudstream3.ui.next.BrowseFilter
 import com.lagradost.cloudstream3.ui.APIRepository.Companion.noneApi
 import com.lagradost.cloudstream3.ui.APIRepository.Companion.randomApi
 import com.lagradost.cloudstream3.ui.WatchType
@@ -123,6 +124,18 @@ class HomeViewModel : ViewModel() {
 
     private val _apiName = MutableLiveData<String>()
     val apiName: LiveData<String> = _apiName
+
+    private val _browseFilter = MutableLiveData(BrowseFilter())
+    val browseFilter: LiveData<BrowseFilter> = _browseFilter
+    @Volatile private var catalogueFilter = BrowseFilter()
+
+    fun setBrowseFilter(value: BrowseFilter) {
+        if (_browseFilter.value == value) return
+        _browseFilter.value = value
+        catalogueFilter = value
+        // Reload the selected provider rather than inventing a cross-provider catalogue.
+        loadAndCancel(apiName.value ?: DataStoreHelper.currentHomePage, forceReload = true)
+    }
 
     private val _currentAccount = MutableLiveData<DataStoreHelper.Account?>()
     val currentAccount: MutableLiveData<DataStoreHelper.Account?> = _currentAccount
@@ -257,7 +270,7 @@ class HomeViewModel : ViewModel() {
                                     "Expanded contained an item that was previously already in the list\n${list.name} = ${this.list.list}\n${newList.name} = ${newList.list}"
                                 }
 
-                                this.list.list += newList.list
+                                this.list.list += catalogueFilter.apply(context?.filterSearchResultByFilmQuality(newList.list) ?: newList.list)
                                 this.list.list.distinctBy { it.url } // just to be sure we are not adding the same shit for some reason
                             } ?: debugWarning {
                                 "Expanded an item not in main load named $key, current list is ${expandable.keys}"
@@ -344,8 +357,8 @@ class HomeViewModel : ViewModel() {
                     expandable.clear()
                     data.value.forEach { home ->
                         home?.items?.forEach { list ->
-                            val filteredList =
-                                context?.filterHomePageListByFilmQuality(list) ?: list
+                            val qualityList = context?.filterHomePageListByFilmQuality(list) ?: list
+                            val filteredList = qualityList.copy(list = catalogueFilter.apply(qualityList.list))
                             expandable[list.name] =
                                 ExpandableHomepageList(
                                     filteredList.copy(
@@ -357,7 +370,7 @@ class HomeViewModel : ViewModel() {
                         }
                     }
 
-                    val items = data.value.mapNotNull { it?.items }.flatten()
+                    val items = expandable.values.map { it.list }
 
 
                     previewResponses.clear()

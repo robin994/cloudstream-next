@@ -54,6 +54,8 @@ import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.currentSpan
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.loadHomepageList
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.updateChips
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
+import com.lagradost.cloudstream3.ui.next.BrowseCategory
+import com.lagradost.cloudstream3.ui.next.BrowseFilter
 import com.lagradost.cloudstream3.ui.home.ParentItemAdapter
 import com.lagradost.cloudstream3.ui.result.FOCUS_SELF
 import com.lagradost.cloudstream3.ui.result.setLinearListLayout
@@ -111,6 +113,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
     }
 
     private val searchViewModel: SearchViewModel by activityViewModels()
+    private val homeViewModel: HomeViewModel by activityViewModels()
     private var bottomSheetDialog: BottomSheetDialog? = null
 
     private val speechRecognizerLauncher =
@@ -181,7 +184,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
 
             val settings = ctx.getApiSettings()
 
-            val notFilteredBySelectedTypes = selectedApis.filter { name ->
+            val notFilteredBySelectedTypes = selectedApis.ifEmpty { settings }.filter { name ->
                 settings.contains(name)
             }.map { name ->
                 name to getApiFromNameNull(name)?.supportedTypes
@@ -189,11 +192,15 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 types?.any { preferredTypes.contains(it.ordinal) } == true
             }
 
+            val filter = homeViewModel.browseFilter.value ?: BrowseFilter()
+            val providerTypes = if (filter.category == BrowseCategory.ALL) selectedSearchTypes.toSet() else filter.category.types
+            val matching = notFilteredBySelectedTypes.filter { (_, types) -> types?.any(providerTypes::contains) == true }
+            val candidates = if (filter.category == BrowseCategory.ALL) matching.ifEmpty { notFilteredBySelectedTypes } else matching
             searchViewModel.searchAndCancel(
                 query = query,
-                providersActive = notFilteredBySelectedTypes.filter { (_, types) ->
-                    types?.any { selectedSearchTypes.contains(it) } == true
-                }.ifEmpty { notFilteredBySelectedTypes }.map { it.first }.toSet()
+                providersActive = candidates.map { it.first }.toSet(),
+                browseFilter = filter,
+                strictProviders = filter.category != BrowseCategory.ALL
             )
         }
     }
@@ -237,6 +244,9 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         savedInstanceState: Bundle?
     ) {
         reloadRepos()
+        // Categories are exposed by the global navigation bar. Keep the legacy
+        // chips bound for saved preferences and the advanced source selector.
+        binding.tvtypesChipsScroll.root.visibility = View.GONE
         binding.apply {
             val adapter =
                 SearchAdapter(
@@ -480,16 +490,17 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             }
         })
 
+        observe(homeViewModel.browseFilter) {
+            val query = binding.mainSearch.query.toString()
+            if (query.isNotBlank()) search(query)
+        }
+
         observe(searchViewModel.searchResponse) {
             when (it) {
                 is Resource.Success -> {
                     it.value.let { data ->
                         val list = data.list
-                        if (list.isNotEmpty()) {
-                            (binding.searchAutofitResults.adapter as? SearchAdapter)?.submitList(
-                                list
-                            )
-                        }
+                        (binding.searchAutofitResults.adapter as? SearchAdapter)?.submitList(list)
                     }
                     searchExitIcon?.alpha = 1f
                     binding.searchLoadingBar.alpha = 0f

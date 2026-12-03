@@ -518,12 +518,12 @@ class HomeParentItemAdapterPreview(
             bookmarkRecyclerView.adapter = bookmarkAdapter
 
             resumeRecyclerView.setLinearListLayout(
-                nextLeft = R.id.nav_rail_view,
+                nextLeft = FOCUS_SELF,
                 nextRight = FOCUS_SELF
             )
 
             bookmarkRecyclerView.setLinearListLayout(
-                nextLeft = R.id.nav_rail_view,
+                nextLeft = FOCUS_SELF,
                 nextRight = FOCUS_SELF
             )
 
@@ -628,9 +628,7 @@ class HomeParentItemAdapterPreview(
                     if (!hasFocus) return@setOnFocusChangeListener
                     if (previewViewpager.currentItem <= 0) {
                         //Focus the Home item as the default focus will be the header item
-                        (activity as? MainActivity)?.binding?.navRailView?.findViewById<NavigationBarItemView>(
-                            R.id.navigation_home
-                        )?.requestFocus()
+                        activity?.findViewById<View>(R.id.next_nav_home)?.requestFocus()
                     } else {
                         previewViewpager.setCurrentItem(previewViewpager.currentItem - 1, true)
                         binding.homePreviewInfoBtt.requestFocus()

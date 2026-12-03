@@ -5,7 +5,7 @@
     android:id="@+id/searchRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:layout_marginTop="@dimen/navbar_height"
+
     android:background="?attr/primaryBlackBackground"
     tools:context=".ui.search.SearchFragment">
 
@@ -30,7 +30,7 @@
                 android:paddingEnd="16dp"
                 android:text="@string/title_search"
                 android:textColor="?attr/textColor"
-                android:textSize="28sp"
+                android:textSize="24sp"
                 android:fontFamily="@font/google_sans"
                 android:textStyle="bold"
                 android:accessibilityHeading="true"
@@ -53,7 +53,7 @@
                     android:layout_marginStart="10dp"
                     android:background="?selectableItemBackgroundBorderless"
                     android:contentDescription="@string/begin_speaking"
-                    android:nextFocusLeft="@id/navigation_search"
+
                     android:nextFocusRight="@id/main_search"
                     android:src="@drawable/ic_mic"
                     app:tint="?attr/textColor" />
@@ -61,7 +61,7 @@
                 <FrameLayout
                     android:layout_width="0dp"
                     android:layout_weight="1"
-                    android:layout_height="60dp"
+                    android:layout_height="52dp"
                     android:layout_margin="10dp"
                     android:background="@drawable/search_background"
                     android:visibility="visible">
@@ -83,10 +83,10 @@
                             android:imeOptions="actionSearch"
 
                             android:inputType="text"
-                            android:nextFocusLeft="@id/navigation_search"
+
 
                             android:nextFocusRight="@id/search_filter"
-                            android:nextFocusUp="@id/navigation_search"
+                            android:nextFocusUp="@id/next_nav_search"
                             android:nextFocusDown="@id/search_autofit_results"
                             android:paddingStart="0dp"
                             app:iconifiedByDefault="false"
@@ -129,7 +129,7 @@
                         android:background="?selectableItemBackgroundBorderless"
                         android:contentDescription="@string/change_providers_img_des"
                         android:nextFocusLeft="@id/main_search"
-                        android:nextFocusUp="@id/navigation_search"
+                        android:nextFocusUp="@id/next_nav_search"
                         android:nextFocusDown="@id/tvtypes_chips_scroll"
                         android:tag = "@string/tv_no_focus_tag"
                         android:src="@drawable/ic_baseline_tune_24"
@@ -156,7 +156,7 @@
                 android:background="?attr/primaryBlackBackground"
                 android:clipToPadding="false"
                 android:descendantFocusability="afterDescendants"
-                android:nextFocusLeft="@id/navigation_search"
+
                 android:orientation="vertical"
                 android:paddingStart="8dp"
                 android:paddingTop="5dp"
@@ -172,7 +172,7 @@
 
                 android:background="?attr/primaryBlackBackground"
                 android:descendantFocusability="afterDescendants"
-                android:nextFocusLeft="@id/navigation_search"
+
                 android:nextFocusUp="@id/tvtypes_chips"
                 android:visibility="gone"
                 tools:listitem="@layout/homepage_parent" />
@@ -184,7 +184,7 @@
                 android:layout_marginStart="@dimen/navbar_width"
                 android:background="?attr/primaryBlackBackground"
                 android:descendantFocusability="afterDescendants"
-                android:nextFocusLeft="@id/navigation_search"
+
                 android:nextFocusUp="@id/tvtypes_chips"
                 android:tag = "@string/tv_no_focus_tag"
                 android:visibility="visible"
@@ -199,7 +199,7 @@
                 android:background="?attr/primaryGrayBackground"
                 android:elevation="8dp"
                 android:descendantFocusability="afterDescendants"
-                android:nextFocusLeft="@id/navigation_search"
+
                 android:nextFocusUp="@id/tvtypes_chips"
                 android:visibility="gone"
                 tools:listitem="@layout/search_suggestion_item" />

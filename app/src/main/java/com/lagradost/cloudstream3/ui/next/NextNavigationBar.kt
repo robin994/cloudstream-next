@@ -1,0 +1,224 @@
+package com.lagradost.cloudstream3.ui.next
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.text.TextUtils
+import android.util.AttributeSet
+import android.view.Gravity
+import android.view.View
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.view.isVisible
+import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
+
+/** Shared, non-overlay top navigation. Native focusables support touch, keyboard and TV remotes. */
+class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : LinearLayout(context, attrs) {
+    companion object {
+        val navigation = listOf(
+            Triple(R.id.next_nav_home, R.id.navigation_home, R.string.title_home),
+            Triple(R.id.next_nav_search, R.id.navigation_search, R.string.title_search),
+            Triple(R.id.next_nav_library, R.id.navigation_library, R.string.library),
+            Triple(R.id.next_nav_downloads, R.id.navigation_downloads, R.string.title_downloads),
+            Triple(R.id.next_nav_settings, R.id.navigation_settings, R.string.title_settings)
+        )
+        fun tabId(destination: Int): Int = navigation.firstOrNull { it.second == destination }?.first ?: R.id.next_nav_home
+    }
+    private val categories = listOf(
+        Triple(R.id.next_filter_all, BrowseCategory.ALL, R.string.next_browse_all),
+        Triple(R.id.next_filter_movies, BrowseCategory.MOVIES, R.string.movies),
+        Triple(R.id.next_filter_series, BrowseCategory.SERIES, R.string.tv_series),
+        Triple(R.id.next_filter_anime, BrowseCategory.ANIME, R.string.anime),
+        Triple(R.id.next_filter_live, BrowseCategory.LIVE, R.string.next_live)
+    )
+    private val audio = listOf(
+        Triple(R.id.next_audio_all, AnimeAudio.ALL, R.string.next_audio_all),
+        Triple(R.id.next_audio_dub, AnimeAudio.DUB, R.string.next_audio_dub),
+        Triple(R.id.next_audio_sub, AnimeAudio.SUB, R.string.next_audio_sub)
+    )
+    var onNavigate: (Int) -> Unit = {}
+    var onSource: () -> Unit = {}
+    var onActions: (View) -> Unit = {}
+    var onProfile: () -> Unit = {}
+    var onFilter: (BrowseFilter) -> Unit = {}
+    private var selected = R.id.navigation_home
+    private var filter = BrowseFilter()
+    private var sourceName: String? = null
+    private var homeEmpty = false
+    private val top = row()
+    private val nav = row()
+    private val controls = row()
+    private val categoryRow = row()
+    private val audioRow = row()
+    private val categoryScroll = scroller(categoryRow)
+    private val source = pill(R.id.next_source, R.string.next_select_source) { onSource() }
+    private val actions = pill(R.id.next_source_actions, R.string.next_source_actions) { onActions(it) }
+    private val profile = pill(R.id.next_profile, R.string.account) { onProfile() }
+    private val notice = TextView(context)
+    private val brand = TextView(context).apply {
+        text = "NEXT"
+        textSize = 23f
+        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        letterSpacing = 0.06f
+        setTextColor(context.getResourceColor(R.attr.textColor))
+        setPadding(dp(6), 0, dp(12), 0)
+        gravity = Gravity.CENTER_VERTICAL
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val tabs = navigation.associate { (id, destination, title) ->
+        id to pill(id, title) { onNavigate(destination) }.also { nav.addView(it) }
+    }
+    private val categoryPills = categories.associate { (id, category, title) ->
+        category to pill(id, title) {
+            onFilter(BrowseFilter(category, if (category == filter.category) filter.audio else AnimeAudio.ALL))
+        }.also { categoryRow.addView(it) }
+    }
+    private val audioPills = audio.associate { (id, value, title) ->
+        value to pill(id, title) { onFilter(filter.copy(audio = value)) }.also { audioRow.addView(it) }
+    }
+    private val navScroll = scroller(nav)
+    private var wide: Boolean? = null
+
+    init {
+        orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        descendantFocusability = FOCUS_AFTER_DESCENDANTS
+        setBackgroundColor(context.getResourceColor(R.attr.primaryBlackBackground))
+        setPadding(dp(12), dp(4), dp(12), dp(4))
+        source.maxWidth = dp(150)
+        source.ellipsize = TextUtils.TruncateAt.END
+        actions.text = "\u22ef"
+        actions.contentDescription = context.getString(R.string.next_source_actions)
+        profile.setText(R.string.account)
+        profile.contentDescription = context.getString(R.string.account)
+        controls.addView(source)
+        controls.addView(actions)
+        controls.addView(profile)
+        categoryRow.addView(audioRow)
+        notice.apply {
+            text = context.getString(R.string.next_filtered_empty)
+            textSize = 13f
+            setTextColor(context.getResourceColor(R.attr.grayTextColor))
+            setPadding(dp(10), dp(3), dp(10), dp(5))
+            isVisible = false
+        }
+        layoutRows(resources.configuration.screenWidthDp >= 720)
+        render()
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    private fun row() = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        descendantFocusability = FOCUS_AFTER_DESCENDANTS
+    }
+    private fun scroller(child: LinearLayout) = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        isFocusable = false
+        clipChildren = false
+        clipToPadding = false
+        descendantFocusability = FOCUS_AFTER_DESCENDANTS
+        addView(child, android.widget.FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+    }
+    private fun shape(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(18).toFloat()
+    }
+    private fun pill(id: Int, label: Int, click: (View) -> Unit) = TextView(context).apply {
+        this.id = id
+        setText(label)
+        textSize = 14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        minHeight = dp(40)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        isFocusable = true
+        isClickable = true
+        tag = context.getString(R.string.tv_no_focus_tag)
+        val fg = context.getResourceColor(R.attr.textColor)
+        val bg = context.getResourceColor(R.attr.primaryBlackBackground)
+        setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(bg, fg)))
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), shape(fg))
+            addState(intArrayOf(android.R.attr.state_selected), shape(context.getResourceColor(R.attr.boxItemBackground)))
+            addState(intArrayOf(android.R.attr.state_pressed), shape(context.getResourceColor(R.attr.primaryGrayBackground)))
+            addState(intArrayOf(), shape(Color.TRANSPARENT))
+        }
+        layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(3) }
+        setOnClickListener { click(it) }
+    }
+    private fun layoutRows(isWide: Boolean) {
+        if (wide == isWide) return
+        wide = isWide
+        removeAllViews()
+        top.removeAllViews()
+        top.addView(brand)
+        if (isWide) {
+            top.addView(navScroll, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(controls)
+            addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        } else {
+            top.addView(View(context), LayoutParams(0, 1, 1f))
+            top.addView(controls)
+            addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(navScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        addView(categoryScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(notice, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val nextWide = w >= dp(720)
+        if (w > 0 && wide != nextWide) post { layoutRows(nextWide); render() }
+    }
+    fun selectDestination(destination: Int) { selected = destination; render() }
+    fun setSourceName(name: String?) { sourceName = name; render() }
+    fun setFilter(value: BrowseFilter) { filter = value; render() }
+    fun setHomeEmpty(value: Boolean) { homeEmpty = value; render() }
+    fun focusSelected(): Boolean = tabs[tabId(selected)]?.requestFocus() == true
+    fun ownsFocus(view: View?): Boolean {
+        var parent = view?.parent
+        while (parent != null) { if (parent == this) return true; parent = parent.parent }
+        return false
+    }
+    private fun render() {
+        val browse = selected == R.id.navigation_home || selected == R.id.navigation_search
+        categoryScroll.isVisible = browse
+        source.isVisible = browse
+        actions.isVisible = selected == R.id.navigation_home
+        source.text = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources) + " \u2304"
+            else (sourceName ?: context.getString(R.string.next_select_source)) + " \u2304"
+        source.contentDescription = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources)
+            else context.getString(R.string.next_source_label) + ": " + (sourceName ?: context.getString(R.string.none))
+        notice.isVisible = selected == R.id.navigation_home && homeEmpty && filter.category != BrowseCategory.ALL
+        audioRow.isVisible = filter.category == BrowseCategory.ANIME
+        navigation.forEach { (id, dest, _) -> tabs[id]?.isSelected = dest == selected }
+        categoryPills.forEach { (c, v) -> v.isSelected = c == filter.category }
+        audioPills.forEach { (a, v) -> v.isSelected = a == filter.audio }
+        // Explicit left/right order, including the scrolling strip. Vertical navigation uses spatial focus.
+        val upper = tabs.values.toList() + listOf(source, actions, profile).filter { it.isVisible }
+        linkHorizontal(if (wide == true) upper else tabs.values.toList())
+        if (wide != true) linkHorizontal(listOf(source, actions, profile).filter { it.isVisible })
+        val lower = categoryPills.values.toList() + if (audioRow.isVisible) audioPills.values.toList() else emptyList()
+        linkHorizontal(lower)
+        tabs.values.forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.id ?: View.NO_ID else View.NO_ID }
+        lower.forEach { it.nextFocusUpId = tabId(selected); it.nextFocusDownId = View.NO_ID }
+        listOf(source, actions, profile).forEach { it.nextFocusDownId = if (browse) categoryPills[filter.category]?.id ?: View.NO_ID else View.NO_ID }
+    }
+    private fun linkHorizontal(items: List<View>) {
+        items.forEachIndexed { index, v ->
+            v.nextFocusLeftId = items.getOrNull(index - 1)?.id ?: View.NO_ID
+            v.nextFocusRightId = items.getOrNull(index + 1)?.id ?: View.NO_ID
+        }
+    }
+}

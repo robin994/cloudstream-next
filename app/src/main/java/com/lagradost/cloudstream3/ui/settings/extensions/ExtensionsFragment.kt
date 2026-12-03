@@ -88,7 +88,7 @@ class ExtensionsFragment : BaseFragment<FragmentExtensionsBinding>(
                 nextUp = R.id.settings_toolbar, // FOCUS_SELF, // back has no id so we cant :pensive:
                 nextDown = R.id.plugin_storage_appbar,
                 nextRight = FOCUS_SELF,
-                nextLeft = R.id.nav_rail_view
+                nextLeft = View.NO_ID
             )
 
             if (!isLayout(TV))

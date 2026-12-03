@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="next_top_bar" />
+    <item type="id" name="next_nav_home" />
+    <item type="id" name="next_nav_search" />
+    <item type="id" name="next_nav_library" />
+    <item type="id" name="next_nav_downloads" />
+    <item type="id" name="next_nav_settings" />
+    <item type="id" name="next_source" />
+    <item type="id" name="next_source_actions" />
+    <item type="id" name="next_profile" />
+    <item type="id" name="next_filter_all" />
+    <item type="id" name="next_filter_movies" />
+    <item type="id" name="next_filter_series" />
+    <item type="id" name="next_filter_anime" />
+    <item type="id" name="next_filter_live" />
+    <item type="id" name="next_audio_all" />
+    <item type="id" name="next_audio_dub" />
+    <item type="id" name="next_audio_sub" />
+    <string name="next_source_label">Source</string>
+    <string name="next_search_sources">Search sources</string>
+    <string name="next_source_actions">Source actions</string>
+    <string name="next_browse_all">For you</string>
+    <string name="next_live">Live</string>
+    <string name="next_audio_all">All audio</string>
+    <string name="next_audio_dub">Dub</string>
+    <string name="next_audio_sub">Sub</string>
+    <string name="next_filtered_empty">No matching titles in the loaded catalogue. Try another source or filter.</string>
+    <string name="next_search_empty">No matching results for these filters.</string>
+    <string name="next_select_source">Choose source</string>
+    <string name="next_open_source_settings">Source settings</string>
+    <string name="next_source_search">Search this source</string>
+</resources>

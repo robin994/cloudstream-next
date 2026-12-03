@@ -5,7 +5,7 @@
     android:id="@+id/download_child_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/primaryGrayBackground"
+    android:background="?attr/primaryBlackBackground"
     android:orientation="vertical"
     tools:context=".ui.download.DownloadChildFragment">
 
@@ -32,7 +32,7 @@
                 android:contentDescription="@string/cancel"
                 android:padding="8dp"
                 android:layout_gravity="center_vertical"
-                android:nextFocusLeft="@id/navigation_downloads"
+
                 app:tint="?attr/white" />
 
             <Button
@@ -87,7 +87,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="?attr/primaryBlackBackground"
-        android:nextFocusLeft="@id/navigation_downloads"
+
         android:nextFocusUp="@id/download_child_toolbar"
         android:padding="10dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior"

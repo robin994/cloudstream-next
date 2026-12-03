@@ -17,6 +17,7 @@ import com.lagradost.cloudstream3.mvvm.debugWarning
 import com.lagradost.cloudstream3.mvvm.launchSafe
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
+import com.lagradost.cloudstream3.ui.next.BrowseFilter
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
 import kotlinx.coroutines.Dispatchers
@@ -76,10 +77,13 @@ class SearchViewModel : ViewModel() {
         providersActive: Set<String> = setOf(),
         ignoreSettings: Boolean = false,
         isQuickSearch: Boolean = false,
+        browseFilter: BrowseFilter = BrowseFilter(),
+        strictProviders: Boolean = false,
     ) {
         currentSearchIndex++
         onGoingSearch?.cancel()
-        onGoingSearch = search(query, providersActive, ignoreSettings, isQuickSearch)
+        activeBrowseFilter = browseFilter
+        onGoingSearch = search(query, providersActive, ignoreSettings, isQuickSearch, browseFilter, strictProviders)
     }
 
     fun updateHistory() = ioSafe {
@@ -119,11 +123,14 @@ class SearchViewModel : ViewModel() {
     }
 
     private val lock: MutableSet<String> = mutableSetOf()
+    @Volatile private var activeBrowseFilter = BrowseFilter()
 
     // ExpandableHomepageList because the home adapter is reused in the search fragment
     suspend fun expandAndReturn(name: String): HomeViewModel.ExpandableHomepageList? {
         if (lock.contains(name)) return null
         val query = lastQuery ?: return null
+        val filter = activeBrowseFilter
+        val index = currentSearchIndex
         val repo = repos.find { it.name == name } ?: return null
 
         lock += name
@@ -135,6 +142,7 @@ class SearchViewModel : ViewModel() {
 
             val nextPage = current.currentPage + 1
             val next = repo.search(query, nextPage)
+            if (index != currentSearchIndex) { lock -= name; return null }
             if (next is Resource.Success) {
                 val nextValue = next.value
                 expandableSearches[name]?.apply {
@@ -147,7 +155,7 @@ class SearchViewModel : ViewModel() {
 
                     // just to be sure we are not adding the same shit for some reason
                     // Avoids weird behavior in the recyclerview by recreating the list
-                    this.list = (this.list + nextValue.items).distinctBy { it.url }
+                    this.list = (this.list + filter.apply(nextValue.items)).distinctBy { it.url }
                 } ?: debugWarning {
                     "Expanded an item not in search load named $name, current list is ${expandableSearches.keys}"
                 }
@@ -200,6 +208,8 @@ class SearchViewModel : ViewModel() {
         providersActive: Set<String>,
         ignoreSettings: Boolean = false,
         isQuickSearch: Boolean = false,
+        browseFilter: BrowseFilter = BrowseFilter(),
+        strictProviders: Boolean = false,
     ) =
         viewModelScope.launchSafe {
             val currentIndex = currentSearchIndex
@@ -230,14 +240,14 @@ class SearchViewModel : ViewModel() {
 
             withContext(Dispatchers.IO) { // This interrupts UI otherwise
                 repos.filter { a ->
-                    (ignoreSettings || (providersActive.isEmpty() || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
+                    (ignoreSettings || ((!strictProviders && providersActive.isEmpty()) || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
                 }.amap { a -> // Parallel
                     val search = if (isQuickSearch) a.quickSearch(query) else a.search(query, 1)
                     if (currentSearchIndex != currentIndex) return@amap
                     if (search is Resource.Success) {
                         val searchValue = search.value
                         expandableSearches[a.name] =
-                            ExpandableSearchList(searchValue.items, 1, searchValue.hasNext)
+                            ExpandableSearchList(browseFilter.apply(searchValue.items), 1, searchValue.hasNext)
                     }
 
                     _currentSearch.postValue(expandableSearches)

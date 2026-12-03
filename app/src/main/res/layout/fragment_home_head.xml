@@ -14,9 +14,13 @@
         android:layout_height="0dp" />
 
     <FrameLayout
-        android:id="@+id/home_preview_viewpager_text"
+        android:layout_marginHorizontal="12dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/next_card_surface"
+            android:clipToOutline="true"
+            android:id="@+id/home_preview_viewpager_text"
         android:layout_width="match_parent"
-        android:layout_height="500dp">
+        android:layout_height="380dp">
 
         <androidx.viewpager2.widget.ViewPager2
             android:id="@+id/home_preview_viewpager"
@@ -29,6 +33,7 @@
         <include layout="@layout/loading_hero_banner" />
 
         <LinearLayout
+            android:visibility="gone"
             android:id="@+id/home_padding"
             android:layout_width="match_parent"
             android:layout_height="50dp"
@@ -110,7 +115,7 @@
         <LinearLayout
             android:id="@+id/home_preview_title_holder"
             android:layout_width="match_parent"
-            android:layout_height="100dp"
+            android:layout_height="80dp"
             android:layout_gravity="bottom"
             android:gravity="center"
             android:orientation="horizontal">
