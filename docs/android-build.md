@@ -33,3 +33,18 @@ Graphics-only regression checks:
 ```sh
 python3 design-demo/tests/check_app_layouts.py --aapt2 "$ANDROID_HOME/build-tools/36.1.0/aapt2"
 ```
+
+## Milestone 1: the complete Android application
+
+The deliverable is the APK built by `:app:assembleStableDebug`, **not** the offline `design-demo` prototype. The original CloudStream Android host, navigation graph, extension SDK, provider registry and playback stack remain in place. Apply the restyle to these real screens; do not replace them with a mock catalogue.
+
+The debug build uses the existing `com.lagradost.cloudstream3.debug` application ID, separate from the official stable application. It has its own data and requires the normal extension/repository setup. The upstream in-app updater already suppresses updates for debug builds. No new catalog providers are bundled. Third-party account features still need their existing credentials/configuration, where applicable.
+
+Run the static feature-surface guard as well as the layout tests:
+
+```sh
+python3 design-demo/tests/check_full_app_contract.py
+python3 design-demo/tests/check_app_layouts.py --aapt2 "$ANDROID_HOME/build-tools/36.1.0/aapt2"
+```
+
+Before accepting a full preview, verify the debug APK signature and package, install on an Android phone and Android TV, and exercise the real startup/setup, repository installation, a user-authorized source, home, search, result details, source and subtitle selection, playback, watch history, profiles, downloads and settings. Repeat navigation and Back using a remote only on TV. Static source and resource checks do not prove these runtime workflows work.

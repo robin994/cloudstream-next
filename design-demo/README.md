@@ -1,5 +1,7 @@
 # CloudStream Next - visual milestone
 
+**Historical UI prototype only.** The functional milestone uses the original Android application (`:app:assembleStableDebug`) with the Next restyle and all upstream functionality. Do not distribute this separate prototype as the functional app. See [local Android build](../docs/android-build.md).
+
 Standalone Android design preview for touchscreens and Android TV. It uses only native Android widgets, procedural artwork and a local fictional catalogue. No Internet permissions, streaming providers, TMDB, Jellyfin, cloud sync or desktop runtime. It is not the CloudStream streaming app; it can be installed alongside it.
 
 ## Build and install
