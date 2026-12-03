@@ -418,14 +418,27 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             binding.searchFilter.isFocusableInTouchMode = true
         }
 
-        // Hide suggestions when search view loses focus (phone only)
-        if (isLayout(PHONE)) {
-            binding.mainSearch.setOnQueryTextFocusChangeListener { _, hasFocus ->
-                if (!hasFocus) {
-                    searchViewModel.clearSuggestions()
-                }
+        // A visible focus ring is needed on TV because the internal edit field
+        // opts out of the global animated outline.
+        binding.mainSearch.setOnQueryTextFocusChangeListener { _, hasFocus ->
+            binding.mainSearch.isActivated = hasFocus
+            if (isLayout(PHONE) && !hasFocus) {
+                searchViewModel.clearSuggestions()
             }
         }
+
+        fun updateResultsFocus() {
+            if (isLayout(PHONE)) return
+            val target = when {
+                binding.searchSuggestionsRecycler.isVisible -> R.id.search_suggestions_recycler
+                binding.searchMasterRecycler.isVisible -> R.id.search_master_recycler
+                binding.searchAutofitResults.isVisible -> R.id.search_autofit_results
+                else -> R.id.search_history_recycler
+            }
+            binding.mainSearch.nextFocusDownId = target
+            binding.tvtypesChipsScroll.tvtypesChips.root.nextFocusDownId = target
+        }
+        updateResultsFocus()
 
 
         binding.mainSearch.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
@@ -457,9 +470,11 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     searchHistoryRecycler.isVisible = showHistory
                     searchMasterRecycler.isVisible = !showHistory && isAdvancedSearch
                     searchAutofitResults.isVisible = !showHistory && !isAdvancedSearch
-                    // Hide suggestions when showing history or showing search results
-                    searchSuggestionsRecycler.isVisible = !showHistory && isSearchSuggestionsEnabled
+                    // The observer reveals suggestions once fresh results arrive.
+                    // Do not direct the remote into an empty or stale overlay.
+                    searchSuggestionsRecycler.isVisible = false
                 }
+                updateResultsFocus()
 
                 return true
             }
@@ -681,18 +696,16 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             val hasSuggestions = suggestions.isNotEmpty()
             binding.searchSuggestionsRecycler.isVisible = hasSuggestions
             (binding.searchSuggestionsRecycler.adapter as? SearchSuggestionAdapter?)?.submitList(suggestions)
+            updateResultsFocus()
 
             // On non-phone layouts, redirect focus and handle back button
             if (!isLayout(PHONE)) {
                 if (hasSuggestions) {
-                    binding.tvtypesChipsScroll.tvtypesChips.root.nextFocusDownId = R.id.search_suggestions_recycler
                     // Attach back button callback to clear suggestions
                     activity?.attachBackPressedCallback("SearchFragment") {
                         searchViewModel.clearSuggestions()
                     }
                 } else {
-                    // Reset to default focus target (history)
-                    binding.tvtypesChipsScroll.tvtypesChips.root.nextFocusDownId = R.id.search_history_recycler
                     // Detach back button callback when no suggestions
                     activity?.detachBackPressedCallback("SearchFragment")
                 }

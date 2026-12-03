@@ -53,9 +53,9 @@
             android:layout_gravity="bottom"
             android:ellipsize="end"
             android:gravity="center"
-            android:maxLines="1"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
+            android:maxLines="2"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:textColor="@color/textColor"
             android:textStyle="bold"
             tools:text="The Perfect Run" />

@@ -560,7 +560,10 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             navRailView.isVisible = isNavVisible && isLandscape()
             navView.isVisible = isNavVisible && !isLandscape()
             navHostFragment.apply {
-                val marginPx = resources.getDimensionPixelSize(R.dimen.nav_rail_view_width)
+                val marginPx = resources.getDimensionPixelSize(
+                    if (isLayout(TV or EMULATOR)) R.dimen.next_tv_rail_width
+                    else R.dimen.nav_rail_view_width
+                )
                 layoutParams =
                     (navHostFragment.layoutParams as ViewGroup.MarginLayoutParams).apply {
                         marginStart =
@@ -1295,7 +1298,8 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
 
             fixSystemBarsPadding(
                 navRailView,
-                widthResId = R.dimen.nav_rail_view_width,
+                widthResId = if (isLayout(TV or EMULATOR)) R.dimen.next_tv_rail_width
+                else R.dimen.nav_rail_view_width,
                 padRight = false,
                 padTop = false
             )
@@ -1787,8 +1791,9 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
 
         val rail = binding?.navRailView
         if (rail != null) {
-            binding?.navRailView?.labelVisibilityMode =
-                NavigationRailView.LABEL_VISIBILITY_UNLABELED
+            rail.labelVisibilityMode = if (isLayout(TV or EMULATOR))
+                NavigationRailView.LABEL_VISIBILITY_LABELED
+            else NavigationRailView.LABEL_VISIBILITY_UNLABELED
             //val focus = mutableSetOf<Int>()
 
             var prevId: Int? = null

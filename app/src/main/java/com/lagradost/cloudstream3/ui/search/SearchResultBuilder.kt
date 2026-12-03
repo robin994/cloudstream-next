@@ -188,6 +188,7 @@ object SearchResultBuilder {
         //
         //
 
+        itemView.contentDescription = card.name
         itemView.setOnClickListener {
             click(it)
         }

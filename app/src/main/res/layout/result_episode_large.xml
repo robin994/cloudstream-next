@@ -20,7 +20,7 @@
         android:layout_height="wrap_content"
         android:foreground="?android:attr/selectableItemBackgroundBorderless"
         android:orientation="vertical"
-        android:padding="10dp">
+        android:padding="14dp">
 
         <LinearLayout
             android:id="@+id/episode_lin_holder"

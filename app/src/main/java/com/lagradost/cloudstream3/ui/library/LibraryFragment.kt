@@ -141,7 +141,8 @@ class LibraryFragment : BaseFragment<FragmentLibraryBinding>(
             ?.apply {
                 tag = "tv_no_focus_tag"
                 // Expand the Appbar when search bar is focused, fixing scroll up issue
-                setOnFocusChangeListener { _, _ ->
+                setOnFocusChangeListener { _, hasFocus ->
+                    binding.mainSearch.isActivated = hasFocus
                     binding.searchBar.setExpanded(true)
                 }
             }

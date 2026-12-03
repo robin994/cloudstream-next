@@ -54,7 +54,7 @@
             android:paddingHorizontal="30dp"
             android:paddingBottom="10dp"
             android:textColor="?attr/white"
-            android:textSize="17sp"
+            android:textSize="23sp"
             android:textStyle="bold"
             tools:text="The Perfect Run" />
         <!--<TextView

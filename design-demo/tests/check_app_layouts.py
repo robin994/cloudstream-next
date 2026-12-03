@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Validate the restyle's XML and preserve original ViewBinding contracts."""
+import argparse
+import subprocess
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RES = ROOT / "app/src/main/res"
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+APP = "{http://schemas.android.com/apk/res-auto}"
+BASE = "e8331f5d"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True)
+
+
+def changed_resources():
+    tracked = git("diff", "--name-only", BASE, "--", "app/src/main/res").splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard", "app/src/main/res").splitlines()
+    return sorted(set(tracked + untracked))
+
+
+def by_id(root, name):
+    return next(node for node in root.iter() if node.get(ANDROID + "id", "").split("/")[-1] == name)
+
+
+def layout(name):
+    return ET.parse(RES / "layout" / (name + ".xml")).getroot()
+
+
+class LayoutChecks(unittest.TestCase):
+    def test_existing_binding_ids_and_types(self):
+        for path in changed_resources():
+            if not path.endswith(".xml"):
+                continue
+            with self.subTest(path=path):
+                current = ET.parse(ROOT / path).getroot()
+                if "/layout/" not in path:
+                    continue
+                original = ET.fromstring(git("show", f"{BASE}:{path}"))
+                def bindings(tree):
+                    return Counter((node.get(ANDROID + "id"), node.tag) for node in tree.iter()
+                                   if node.get(ANDROID + "id"))
+                self.assertEqual(bindings(original), bindings(current))
+
+    def test_search_overlay_below_header(self):
+        for name in ("fragment_search", "fragment_search_tv"):
+            with self.subTest(name=name):
+                tree = layout(name)
+                overlay = by_id(tree, "search_suggestions_recycler")
+                parent = next(node for node in tree.iter() if overlay in list(node))
+                self.assertEqual(parent.tag, "FrameLayout")
+                self.assertEqual(parent.get(ANDROID + "layout_weight"), "1")
+                self.assertIs(list(parent)[-1], overlay)
+                self.assertIsNone(overlay.get(ANDROID + "layout_marginTop"))
+                for name in ("search_history_recycler", "search_master_recycler", "search_autofit_results"):
+                    self.assertIn(by_id(tree, name), list(parent))
+
+    def test_tv_rail_and_action_strip(self):
+        rail = by_id(layout("activity_main_tv"), "nav_rail_view")
+        self.assertEqual(rail.get(APP + "labelVisibilityMode"), "labeled")
+        self.assertEqual(rail.get(ANDROID + "maxWidth"), "@dimen/next_tv_rail_width")
+        self.assertEqual(rail.get(ANDROID + "minWidth"), "@dimen/next_tv_rail_width")
+        tree = layout("fragment_result_tv")
+        actions = by_id(tree, "result_play_parent")
+        parent = next(node for node in tree.iter() if actions in list(node))
+        self.assertEqual(parent.tag, "HorizontalScrollView")
+
+
+def compile_resources(aapt2):
+    with tempfile.TemporaryDirectory(prefix="next-resource-check-") as out:
+        for path in changed_resources():
+            if not path.endswith(".xml"):
+                continue
+            subprocess.run([aapt2, "compile", "-o", out, str(ROOT / path)], check=True)
+    print("AAPT2: changed Android XML resources compiled successfully.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--aapt2", help="Optional path to SDK aapt2 for resource compilation")
+    args = parser.parse_args()
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(LayoutChecks)
+    if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+        raise SystemExit(1)
+    if args.aapt2:
+        compile_resources(args.aapt2)
