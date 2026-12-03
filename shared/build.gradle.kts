@@ -37,6 +37,7 @@ kotlin {
             implementation(libs.bundles.compose)
             implementation(libs.kotlinx.collections.immutable)
             implementation(project(":library"))
+            implementation(project(":core"))
         }
 
         androidMain.dependencies {
