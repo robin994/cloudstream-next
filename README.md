@@ -1,7 +1,11 @@
-# CloudStream
+# CloudStream Next
+
+CloudStream Next is an independent experimental redesign of [CloudStream](https://github.com/recloudstream/cloudstream), preserving its extension-based architecture.
 
 **⚠️ Warning: By default, this app doesn't provide any video sources; you have to install extensions to add functionality to the app.**
-<p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width=430/></a></p>
+[Download the latest CloudStream Next Android APK](https://github.com/robin994/cloudstream-next/releases/download/next-latest/CloudstreamNext.apk) (experimental alpha).
+
+For Downloader on Android TV or Fire TV, use the same permanent APK URL. The numeric Downloader code can be created through [AFTVnews](https://go.aftvnews.com/).
 
 [![Discord](https://invidget.switchblade.xyz/5Hus6fM)](https://discord.gg/5Hus6fM)
 

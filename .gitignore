@@ -1,4 +1,16 @@
 /local.properties
+# Private developer configuration and credentials
+.env
+.env.*
+!.env.example
+signing.properties
+secrets.properties
+credentials.json
+*.p12
+*.pfx
+*.key
+*.pem
+*.cs3
 /.idea/caches
 /.idea/misc.xml
 /.idea/libraries
