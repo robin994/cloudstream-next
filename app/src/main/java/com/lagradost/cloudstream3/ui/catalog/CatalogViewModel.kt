@@ -7,9 +7,18 @@ import androidx.lifecycle.viewModelScope
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.CatalogProvider
+import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider
 import com.lagradost.cloudstream3.tracking.CatalogSection
+import com.lagradost.cloudstream3.tracking.CatalogLibraryProvider
+import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot
 import com.lagradost.cloudstream3.tracking.TrackingRegistry
 import com.lagradost.cloudstream3.tracking.TrackingTitle
+import com.lagradost.cloudstream3.tracking.TrackingEvent
+import com.lagradost.cloudstream3.tracking.PlaybackCheckpoint
+import com.lagradost.cloudstream3.tracking.PlaybackSync
+import com.lagradost.cloudstream3.tracking.TrackingTaste
+import com.lagradost.cloudstream3.tracking.TrackingJournal
+import com.lagradost.cloudstream3.tracking.TasteJournal
 import com.lagradost.cloudstream3.tracking.TrackingProvider
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
@@ -30,6 +39,13 @@ data class CatalogState(
     val saved: List<TrackingTitle> = emptyList(),
     val bookmarks: List<SearchResponse> = emptyList(),
     val resume: List<SearchResponse> = emptyList(),
+    val statuses: Map<WatchType, List<SearchResponse>> = emptyMap(),
+    val favorites: List<SearchResponse> = emptyList(),
+    val opinions: List<TrackingTaste> = emptyList(),
+    val history: List<TrackingEvent> = emptyList(),
+    val remoteLibrary: CatalogLibrarySnapshot = CatalogLibrarySnapshot(),
+    val cloudResume: List<PlaybackCheckpoint> = emptyList(),
+    val resumeTimes: Map<Int,Long> = emptyMap(),
 )
 
 class CatalogViewModel : ViewModel() {
@@ -43,6 +59,14 @@ class CatalogViewModel : ViewModel() {
     private var generation = 0
     private var job: Job? = null
     private var localJob: Job? = null
+    private var artworkJob: Job? = null
+    private val artworkAttempts = mutableMapOf<String,Long>()
+    private var historyJob: Job? = null
+    private var remoteHistory = emptyList<TrackingEvent>()
+    private var historyFetchedAt = 0L
+    init {
+        viewModelScope.launch { PersonalLibraryChanges.revision.collect { refreshLocal() } }
+    }
     private val fresh = mutableMapOf<CatalogSection, Long>()
     private val homeSections = listOf(CatalogSection.TRENDING, CatalogSection.WATCHLIST, CatalogSection.RECOMMENDED, CatalogSection.UPCOMING, CatalogSection.POPULAR)
     private val discoverSections = listOf(CatalogSection.TRENDING, CatalogSection.POPULAR, CatalogSection.UPCOMING, CatalogSection.ANTICIPATED)
@@ -57,12 +81,34 @@ class CatalogViewModel : ViewModel() {
             generation++
             job?.cancel(); job = null
             fresh.clear()
+            artworkJob?.cancel(); artworkJob = null; artworkAttempts.clear()
+            historyJob?.cancel(); historyJob = null; remoteHistory = emptyList(); historyFetchedAt = 0L
+            CatalogStore.setRemote(profile, emptyList())
             provider = active
             sessionProfile = identity
             _state.value = CatalogState(profile = profile, providerName = active?.name, connected = active != null)
         }
+        if (force) artworkAttempts.clear()
+        PlaybackSync.request(profile)
         refreshLocal()
         if (active == null) return
+        val historyNow = android.os.SystemClock.elapsedRealtime()
+        if (!discover && historyJob?.isActive != true && (force || historyFetchedAt == 0L || historyNow - historyFetchedAt > 15 * 60_000L)) {
+            historyJob = viewModelScope.launch {
+                try {
+                    val history = withContext(Dispatchers.IO) { active.history(identity, 250) }
+                    if (TrackingRegistry.active(profile) === active && DataStoreHelper.currentAccount == profile) { remoteHistory = history; refreshLocal() }
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { /* local history remains available */ }
+                finally { if (sessionProfile == identity && provider === active) historyFetchedAt = android.os.SystemClock.elapsedRealtime() }
+                if (active is CatalogLibraryProvider && sessionProfile == identity && provider === active) {
+                    try {
+                        val library = withContext(Dispatchers.IO) { active.librarySnapshot(identity,1000) }
+                        if (DataStoreHelper.currentAccount == profile && sessionProfile == identity && provider === active && TrackingRegistry.active(profile) === active)
+                            _state.value = _state.value?.copy(remoteLibrary=library)
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { /* retain local collections */ }
+                }
+            }
+        }
         // Older tracking-only plugins can still supply personalized recommendations, but not fabricated catalogs.
         val wanted = if (selected == null) listOf(CatalogSection.RECOMMENDED) else if (discover) discoverSections else homeSections
         val now = android.os.SystemClock.elapsedRealtime()
@@ -81,7 +127,7 @@ class CatalogViewModel : ViewModel() {
             for (section in requested) {
                 val result = try {
                     Result.success(withContext(Dispatchers.IO) {
-                        val limit = if (section == CatalogSection.TRENDING) 10 else 16
+                        val limit = when(section) { CatalogSection.TRENDING -> 10; CatalogSection.WATCHLIST -> 250; else -> 16 }
                         if (selected != null) selected.catalog(identity, section, limit).take(limit)
                         else active.recommendations(identity, limit).map { CatalogEntry(it, null, null, null, null) }
                     })
@@ -91,6 +137,7 @@ class CatalogViewModel : ViewModel() {
                 val state = _state.value ?: return@launch
                 _state.value = result.fold({ entries ->
                     fresh[section] = android.os.SystemClock.elapsedRealtime()
+                    if (section == CatalogSection.WATCHLIST) CatalogStore.setRemote(profile, entries.map { it.media })
                     state.copy(sections = state.sections + (section to entries), loading = state.loading - section, failures = state.failures - section)
                 }, {
                     // Do not retry failed endpoints on every resume. Explicit refresh is available.
@@ -105,15 +152,50 @@ class CatalogViewModel : ViewModel() {
         val profile = DataStoreHelper.currentAccount
         localJob?.cancel()
         localJob = viewModelScope.launch {
-            val local = withContext(Dispatchers.IO) {
-                val bookmarks = DataStoreHelper.getAllWatchStateIds().orEmpty().filter {
-                    DataStoreHelper.getResultWatchState(it) == WatchType.PLANTOWATCH
-                }.mapNotNull { DataStoreHelper.getBookmarkedData(it) }.sortedByDescending { it.latestUpdatedTime }
-                Triple(CatalogStore.list(profile), bookmarks, HomeViewModel.getResumeWatching().orEmpty())
+            val snapshot = withContext(Dispatchers.IO) {
+                val statuses = DataStoreHelper.getAllBookmarkedData().sortedByDescending { it.latestUpdatedTime }
+                    .groupBy { it.id?.let(DataStoreHelper::getResultWatchState) ?: WatchType.NONE }
+                val resume = HomeViewModel.getResumeWatching().orEmpty()
+                val times = resume.mapNotNull { card -> card.parentId?.let { parent -> DataStoreHelper.getLastWatched(parent)?.updateTime?.let { parent to it } } }.toMap()
+                CatalogState(profile = profile, saved = CatalogStore.list(profile), bookmarks = statuses[WatchType.PLANTOWATCH].orEmpty(),
+                    resume = resume, statuses = statuses, cloudResume = PlaybackSync.snapshot(profile), resumeTimes = times,
+                    favorites = DataStoreHelper.getAllFavorites().sortedByDescending { it.latestUpdatedTime }, opinions = TasteJournal.opinions(profile),
+                    history = TrackingJournal.events(profile))
             }
-            val state = _state.value ?: return@launch
-            if (state.profile != profile || DataStoreHelper.currentAccount != profile) return@launch
-            _state.value = state.copy(saved = local.first, bookmarks = local.second, resume = local.third)
+            if (DataStoreHelper.currentAccount != profile) return@launch
+            val state = _state.value?.takeIf { it.profile == profile } ?: CatalogState(profile)
+            _state.value = state.copy(saved = snapshot.saved, bookmarks = snapshot.bookmarks, resume = snapshot.resume,
+                statuses = snapshot.statuses, favorites = snapshot.favorites, opinions = snapshot.opinions, cloudResume = snapshot.cloudResume, resumeTimes = snapshot.resumeTimes,
+                history = (snapshot.history + remoteHistory.takeIf { sessionProfile == TrackingRegistry.identity(profile) }.orEmpty()).sortedByDescending { it.watchedAtMs })
+            recoverResumeArtwork(profile,snapshot.resume.filterIsInstance<DataStoreHelper.ResumeWatchingResult>())
+        }
+    }
+
+    private fun recoverResumeArtwork(profile: String, cards: List<DataStoreHelper.ResumeWatchingResult>) {
+        if (artworkJob?.isActive == true || cards.isEmpty()) return
+        val identity = TrackingRegistry.identity(profile)
+        val metadata = TrackingRegistry.active(profile) as? CatalogMetadataProvider
+        val now = android.os.SystemClock.elapsedRealtime()
+        fun key(card: DataStoreHelper.ResumeWatchingResult) = "$identity:${metadata?.id}:${card.parentId}:${card.id}"
+        val pending = cards.take(12).filter { card ->
+            val cached = ResumeArtwork.get(profile,card.parentId)
+            val incomplete = cached.source.isEmpty() || (metadata != null && cached.catalog.isEmpty()) ||
+                ((card.episode ?: 0) > 0 && cached.episodes[card.id?.toString()] == null)
+            incomplete && artworkAttempts[key(card)]?.let { now-it < 15*60_000L } != true
+        }
+        if (pending.isEmpty()) return
+        artworkJob = viewModelScope.launch {
+            var changed = false
+            for (card in pending) {
+                if (DataStoreHelper.currentAccount != profile || TrackingRegistry.identity(profile) != identity) break
+                artworkAttempts[key(card)] = android.os.SystemClock.elapsedRealtime()
+                val repaired = withContext(Dispatchers.IO) { ResumeArtwork.recover(profile,identity,card,metadata) }
+                changed = changed || repaired
+            }
+            // Publish any recovered images, but don't recurse while this job is still active.
+            if (changed && DataStoreHelper.currentAccount == profile && TrackingRegistry.identity(profile) == identity) {
+                _state.value = _state.value?.takeIf { it.profile == profile }?.copy() ?: return@launch
+            }
         }
     }
 }

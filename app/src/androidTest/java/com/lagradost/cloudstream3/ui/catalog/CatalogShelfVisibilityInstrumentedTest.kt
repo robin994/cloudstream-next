@@ -28,6 +28,10 @@ class CatalogShelfVisibilityInstrumentedTest {
             for (tv in listOf(true, false)) {
                 val page = CatalogPage(context, false, tv, {}, {}, {}, { _, _ -> }, {})
                 val body = page.getChildAt(0) as ViewGroup
+                assertFalse((0 until body.childCount).map(body::getChildAt).filterIsInstance<TextView>().any { it.text == context.getString(R.string.next_library_favorites) })
+                val sources = CatalogPage(context,false,tv,{},{},{},{ _,_ -> },{},embeddedPersonal=true)
+                val sourceBody = sources.getChildAt(0) as ViewGroup
+                assertFalse((0 until sourceBody.childCount).map(sourceBody::getChildAt).filterIsInstance<TextView>().any { it.text == context.getString(R.string.next_library_favorites) })
                 fun shelf(title: Int): List<View> {
                     val heading = (0 until body.childCount).map(body::getChildAt).filterIsInstance<TextView>().first { it.text == context.getString(title) }
                     val index = body.indexOfChild(heading)
@@ -58,10 +62,82 @@ class CatalogShelfVisibilityInstrumentedTest {
                 assertShelf(R.string.next_catalog_my_list, false)
                 assertShelf(R.string.next_catalog_continue, false)
                 val (heading, empty, recycler) = shelf(R.string.next_catalog_recommended)
-                assertEquals(View.VISIBLE, heading.visibility)
-                assertEquals(View.VISIBLE, empty.visibility)
+                assertEquals(View.GONE, heading.visibility)
+                assertEquals(View.GONE, empty.visibility)
                 assertEquals(View.GONE, recycler.visibility)
             }
         }
     }
+    @Test fun favoritesAreExclusiveToLibraryAndDoNotCreateEmptySourceHeader() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = ContextThemeWrapper(instrumentation.targetContext, R.style.AppTheme)
+            fun descendants(view: View): Sequence<View> = sequence {
+                yield(view)
+                if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
+            }
+            for (tv in listOf(true,false)) {
+                val favorite = TrackingTitle("Fixture favorite", TrackingKind.MOVIE,2025,mapOf("trakt" to "123"))
+                val state = CatalogState(profile="next-favorites-test-${UUID.randomUUID()}", remoteLibrary=com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot(favorites=listOf(favorite)))
+                val home = CatalogPage(context,false,tv,{},{},{},{ _,_ -> },{})
+                val sources = CatalogPage(context,false,tv,{},{},{},{ _,_ -> },{},embeddedPersonal=true)
+                val library = CatalogPage(context,false,tv,{},{},{},{ _,_ -> },{},libraryMode=true)
+                for (page in listOf(home,sources,library)) page.render(state)
+                fun favoriteTabs(page: View) = descendants(page).filterIsInstance<TextView>().filter { it.text == context.getString(R.string.next_library_favorites) }.toList()
+                assertTrue(favoriteTabs(home).isEmpty())
+                assertTrue(favoriteTabs(sources).isEmpty())
+                assertEquals(View.GONE,sources.visibility)
+                assertTrue(favoriteTabs(library).single().performClick())
+                assertEquals(1,descendants(library).filterIsInstance<RecyclerView>().single().adapter?.itemCount)
+            }
+        }
+    }
+    @Test fun resumeCardShowsRealProgressBelowImageAndResetsWhenRebound() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = ContextThemeWrapper(instrumentation.targetContext, R.style.AppTheme)
+            for (embedded in listOf(false,true)) {
+                val page = CatalogPage(context,false,true,{},{},{},{ _,_ -> },{},embeddedPersonal=embedded)
+                val profile = "next-resume-test-${UUID.randomUUID()}"
+                val movie = DataStoreHelper.ResumeWatchingResult("Fixture movie","https://fixture.invalid/movie","fixture",TvType.Movie,null,DataStoreHelper.PosDur(2_700_000,5_400_000),13,42,null,null,false)
+                page.render(CatalogState(profile=profile,resume=listOf(movie)))
+                val body = page.getChildAt(0) as ViewGroup
+                val heading = (0 until body.childCount).map(body::getChildAt).filterIsInstance<TextView>().first { it.text == context.getString(R.string.next_catalog_continue) }
+                val recycler = body.getChildAt(body.indexOfChild(heading)+2) as RecyclerView
+                @Suppress("UNCHECKED_CAST")
+                val adapter = recycler.adapter as RecyclerView.Adapter<RecyclerView.ViewHolder>
+                assertEquals(1,adapter.itemCount)
+                val holder = adapter.createViewHolder(recycler,adapter.getItemViewType(0))
+                adapter.bindViewHolder(holder,0)
+                val card = holder.itemView as ViewGroup
+                assertTrue(card.getChildAt(0) is android.widget.ImageView)
+                val progress = card.getChildAt(1) as android.widget.ProgressBar
+                assertEquals(View.VISIBLE,progress.visibility)
+                assertEquals(50,progress.progress)
+                assertEquals(100,progress.max)
+                assertTrue(progress.layoutParams.height >= 4)
+                assertTrue((0 until card.childCount).map(card::getChildAt).filterIsInstance<TextView>().any { it.text == context.getString(R.string.next_resume_progress,50,45L) })
+                adapter.onViewRecycled(holder)
+                assertEquals(View.GONE,progress.visibility)
+                assertEquals(0,progress.progress)
+            }
+        }
+    }
+
+    @Test fun resumeArtworkSurvivesCacheAndKeepsSourceHeadersSeparate() {
+        val profile = "next-resume-art-test-${UUID.randomUUID()}"
+        val other = "next-resume-other-test-${UUID.randomUUID()}"
+        val title = TrackingTitle("Fixture movie",TrackingKind.MOVIE,2025,mapOf("trakt" to "123"),"https://catalog.invalid/poster.webp")
+        val source = DataStoreHelper.ResumeWatchingResult("Fixture movie","https://fixture.invalid/movie","fixture",TvType.Movie,"https://fixture.invalid/poster.jpg",null,7,42,null,null,false,posterHeaders=mapOf("Referer" to "https://fixture.invalid/"))
+        try {
+            ResumeArtwork.rememberCatalog(profile,42,CatalogEntry(title,"https://catalog.invalid/background.webp",null,null,null))
+            val candidates = ResumeArtwork.images(profile,source,emptyList())
+            assertEquals("https://catalog.invalid/background.webp",candidates.first().url)
+            assertTrue(candidates.first().landscape)
+            assertNull(candidates.first().headers)
+            assertEquals(source.posterHeaders,candidates.last().headers)
+            assertEquals(source.posterUrl,ResumeArtwork.images(other,source,emptyList()).single().url)
+        } finally { com.lagradost.cloudstream3.CloudStreamApp.removeKeys(profile); com.lagradost.cloudstream3.CloudStreamApp.removeKeys(other) }
+    }
+
 }

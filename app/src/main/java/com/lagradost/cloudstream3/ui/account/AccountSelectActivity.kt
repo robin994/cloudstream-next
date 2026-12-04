@@ -109,15 +109,6 @@ class AccountSelectActivity : FragmentActivity(), BiometricCallback {
                 CommonActivity.init(this)
                 accountViewModel.handleAccountSelect(currentAccount, this, true)
             } else {
-                if (accounts.count() > 1) {
-                    showToast(
-                        this, getString(
-                            R.string.logged_account,
-                            currentAccount?.name
-                        )
-                    )
-                }
-
                 navigateToMainActivity()
             }
 

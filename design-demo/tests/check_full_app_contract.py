@@ -60,6 +60,15 @@ class FullAppContract(unittest.TestCase):
                         self.assertEqual(len(added), 1)
                         self.assertEqual(added[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.catalog.' + fragment)
                         tree.remove(added[0])
+                    # Only the main Library renderer changes. The upstream implementation remains explicitly reachable.
+                    library = next(node for node in tree if node.get(ANDROID+'id') == '@+id/navigation_library')
+                    self.assertEqual(library.get(ANDROID+'name'), 'com.lagradost.cloudstream3.ui.catalog.NextLibraryFragment')
+                    legacy = next(node for node in tree if node.get(ANDROID+'id') == '@+id/navigation_library_legacy')
+                    self.assertEqual(legacy.get(ANDROID+'name'), 'com.lagradost.cloudstream3.ui.library.LibraryFragment')
+                    tree.remove(legacy)
+                    library.set(ANDROID+'name', 'com.lagradost.cloudstream3.ui.library.LibraryFragment')
+                    nav = (ROOT / APP_ROOT / 'java/com/lagradost/cloudstream3/ui/next/NextNavigationBar.kt').read_text()
+                    self.assertNotIn('Triple(R.id.next_nav_downloads', nav)
                 self.assertEqual(route_contract(tree), route_contract(upstream(path)))
 
     def test_primary_destinations_are_real_fragments(self):
@@ -69,7 +78,7 @@ class FullAppContract(unittest.TestCase):
                         for node in graph.iter('fragment')}
         wanted = {'navigation_home': 'ui.home.HomeFragment',
                   'navigation_search': 'ui.search.SearchFragment',
-                  'navigation_library': 'ui.library.LibraryFragment',
+                  'navigation_library': 'ui.catalog.NextLibraryFragment',
                   'navigation_downloads': 'ui.download.DownloadFragment',
                   'navigation_settings': 'ui.settings.SettingsFragment2'}
         self.assertEqual({node.get(ANDROID + 'id').split('/')[-1] for node in menu.iter('item')}, set(wanted))

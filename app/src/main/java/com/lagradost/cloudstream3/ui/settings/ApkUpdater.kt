@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.ErrorLoadingException
@@ -40,6 +41,10 @@ object ApkUpdater : AppUpdater {
         downloadProgress: (Long, Long?) -> Unit
     ) {
         val activity = CommonActivity.activity ?: throw ErrorLoadingException("No activity found")
+        require(GithubReleases.isDistributionBuild && url == NextUpdateMetadata.APK_URL)
+        require(digest != null && digest.algorithm.equals("sha256", ignoreCase = true) && digest.digest.size == 32) {
+            "Missing trusted update digest"
+        }
         clearOldFiles(activity)
 
         val request = app.get(url)
@@ -91,6 +96,7 @@ object ApkUpdater : AppUpdater {
         try {
             val installParams =
                 PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            installParams.setAppPackageName(activity.packageName)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 installParams.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
@@ -144,11 +150,7 @@ object ApkUpdater : AppUpdater {
      *
      * ------------------------------------------------------------------------------------------
      *
-     * In case of crashes from the digest, we ignore it as we do not want to "block" someone from
-     * updating if they got a broken OS without the desired algorithm or implementation.
-     *
-     * This is because a malicious CDN should not be able to "crash" the algorithm, but a broken
-     * OS will. And recovering from a broken OS by ignoring it is better than refusing it.
+     * If a digest is supplied, validation must succeed before the downloaded bytes can be installed.
      * */
     @Throws
     suspend fun transfer(
@@ -158,11 +160,7 @@ object ApkUpdater : AppUpdater {
         downloadProgress: (Long, Long?) -> Unit,
         digest: DigestPair?,
     ) = withContext(Dispatchers.IO) {
-        val md = digest?.algorithm?.let { digestAlgorithm ->
-            safe {
-                MessageDigest.getInstance(digestAlgorithm)
-            }
-        }
+        val md = digest?.algorithm?.let(MessageDigest::getInstance)
 
         val context = currentCoroutineContext()
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -173,9 +171,7 @@ object ApkUpdater : AppUpdater {
         ) {
             writeStream.write(buffer, 0, read)
 
-            safe {
-                md?.update(buffer, 0, read)
-            }
+            md?.update(buffer, 0, read)
 
             transferred += read.toLong()
             downloadProgress(transferred, length)
@@ -183,7 +179,7 @@ object ApkUpdater : AppUpdater {
         }
         writeStream.flush()
 
-        val check = safe { md?.digest() }
+        val check = md?.digest()
         if (check != null && !check.contentEquals(digest?.digest)) {
             throw DigestException("Mismatched digest on transfer ${digest?.algorithm} : ${check.toHexString()} / ${digest?.digest?.toHexString()}")
         }
@@ -249,14 +245,20 @@ object ApkUpdater : AppUpdater {
         digest: DigestPair?,
         downloadProgress: (Long, Long?) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val downloadedFile = File.createTempFile(APP_UPDATE_NAME, ".$APP_UPDATE_SUFFIX")
-
-        // We do not need to buffer this because transfer has large writes
-        downloadedFile.outputStream().use { writeStream ->
-            transfer(writeStream, readStream, length, downloadProgress, digest)
+        val downloadedFile = File.createTempFile(APP_UPDATE_NAME, ".$APP_UPDATE_SUFFIX", activity.cacheDir)
+        try {
+            downloadedFile.outputStream().use { writeStream ->
+                transfer(writeStream, readStream, length, downloadProgress, digest)
+            }
+            val archive = requireNotNull(activity.packageManager.getPackageArchiveInfo(downloadedFile.path, 0))
+            require(archive.packageName == activity.packageName && PackageInfoCompat.getLongVersionCode(archive) > BuildConfig.VERSION_CODE) {
+                "APK is not a newer CloudStream Next build"
+            }
+            openApk(activity, downloadedFile)
+        } catch (t: Throwable) {
+            downloadedFile.delete()
+            throw t
         }
-
-        openApk(activity, downloadedFile)
     }
 
     fun openApk(context: Context, file: File) {

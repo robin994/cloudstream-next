@@ -63,12 +63,13 @@ object MainActivityScreen : Screen {
                 remotePrereleaseTag = APK_PRERELEASE,
                 remoteContentType = APK_CONTENT_TYPE,
                 versionName = BuildConfig.VERSION_NAME,
-                isPrerelease = BuildConfig.FLAVOR == "prerelease",
-                isDebug = BuildConfig.DEBUG,
+                isPrerelease = false,
+                isDebug = !GithubReleases.isDistributionBuild,
                 buildSha = activity.currentCommitHash(),
                 settings = settings,
                 updater = ApkUpdater,
                 repository = GithubReleases,
+                installedVersionCode = BuildConfig.VERSION_CODE,
             ).apply {
                 /** Only search once per session when not in safe mode */
                 if (!hasSearchedForUpdate && !PluginManager.isSafeMode()) {

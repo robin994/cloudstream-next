@@ -17,6 +17,7 @@ kotlin {
             }
         }
         minSdk = libs.versions.minSdk.get().toInt()
+        compilerOptions { jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get())) }
 
         androidResources {
             enable = true

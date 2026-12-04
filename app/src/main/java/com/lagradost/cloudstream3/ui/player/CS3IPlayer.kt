@@ -21,6 +21,7 @@ import androidx.media3.common.C.TIME_UNSET
 import androidx.media3.common.C.TRACK_TYPE_AUDIO
 import androidx.media3.common.C.TRACK_TYPE_TEXT
 import androidx.media3.common.C.TRACK_TYPE_VIDEO
+import androidx.media3.common.C.ROLE_FLAG_TRICK_PLAY
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -96,7 +97,6 @@ import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.ui.subtitles.SaveCaptionStyle
 import com.lagradost.cloudstream3.ui.subtitles.SubtitlesFragment.Companion.applyStyle
-import com.lagradost.cloudstream3.utils.AppContextUtils.isUsingMobileData
 import com.lagradost.cloudstream3.utils.AppContextUtils.setDefaultFocus
 import com.lagradost.cloudstream3.utils.CLEARKEY_DRM_UUID
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
@@ -362,7 +362,10 @@ class CS3IPlayer : IPlayer {
         }
     }
 
+    private var manualVideoTrack = false
+
     override fun setMaxVideoSize(width: Int, height: Int, id: String?) {
+        manualVideoTrack = true
         if (id != null) {
             val videoTrack =
                 exoPlayer?.currentTracks?.groups?.filter { it.type == TRACK_TYPE_VIDEO }
@@ -385,9 +388,28 @@ class CS3IPlayer : IPlayer {
 
         exoPlayer?.trackSelectionParameters = exoPlayer?.trackSelectionParameters
             ?.buildUpon()
+            ?.clearOverridesOfType(TRACK_TYPE_VIDEO)
             ?.setMaxVideoSize(width, height)
             ?.build()
             ?: return
+    }
+
+    private fun selectMaximumVideoTrack(tracks: Tracks) {
+        if (manualVideoTrack) return
+        val exo = exoPlayer ?: return
+        val best = tracks.groups.asSequence().filter { it.type == TRACK_TYPE_VIDEO }
+            .flatMap { group -> (0 until group.mediaTrackGroup.length).asSequence()
+                .filter { index -> group.isTrackSupported(index) && (group.getTrackFormat(index).roleFlags and ROLE_FLAG_TRICK_PLAY) == 0 }
+                .map { index -> group to index } }
+            .filter { (group, index) -> group.getTrackFormat(index).let { it.width > 0 && it.height > 0 } }
+            .maxWithOrNull(compareBy<Pair<Tracks.Group, Int>> { (group, index) ->
+                group.getTrackFormat(index).let { it.width.toLong() * it.height }
+            }.thenBy { (group, index) -> group.getTrackFormat(index).bitrate }) ?: return
+        val (group, index) = best
+        if (group.isTrackSelected(index) && (0 until group.mediaTrackGroup.length).count { group.isTrackSelected(it) } == 1) return
+        val params = exo.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+        if (params != exo.trackSelectionParameters) exo.trackSelectionParameters = params
     }
 
     override fun setPreferredAudioTrack(trackLanguage: String?, id: String?, formatIndex: Int?) {
@@ -884,9 +906,11 @@ class CS3IPlayer : IPlayer {
         private fun getTrackSelector(context: Context, maxVideoHeight: Int?, tunnelingEnabled : Boolean): TrackSelector {
             val trackSelector = DefaultTrackSelector(context)
             trackSelector.parameters = trackSelector.buildUponParameters()
-                // This will not force higher quality videos to fail
-                // but will make the m3u8 pick the correct preferred
+                // Do not cap the main video to the device's display size. Select the highest
+                // supported representation from startup, not a low initial ABR bandwidth estimate.
+                .setViewportSize(Int.MAX_VALUE, Int.MAX_VALUE, true)
                 .setMaxVideoSize(Int.MAX_VALUE, maxVideoHeight ?: Int.MAX_VALUE)
+                .setForceHighestSupportedBitrate(true)
                 .setPreferredAudioLanguage(null)
                 .setTunnelingEnabled(tunnelingEnabled)
                 .build()
@@ -1437,11 +1461,9 @@ class CS3IPlayer : IPlayer {
         onlineSource: HttpDataSource.Factory? = null,
     ) {
         Log.i(TAG, "loadExo")
-        val settingsManager = PreferenceManager.getDefaultSharedPreferences(context)
-        val maxVideoHeight = settingsManager.getInt(
-            context.getString(if (context.isUsingMobileData()) R.string.quality_pref_mobile_data_key else R.string.quality_pref_key),
-            Int.MAX_VALUE
-        )
+        // The main player always starts without a legacy automatic resolution cap.
+        manualVideoTrack = false
+        val maxVideoHeight = Int.MAX_VALUE
         val settings = AppSettings(context)
         val tunnelingEnabled = settings.player.tunneledPlayback.get()
         try {
@@ -1509,6 +1531,7 @@ class CS3IPlayer : IPlayer {
             exoPlayer?.addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
                     safe {
+                        selectMaximumVideoTrack(tracks)
                         val textTracks = tracks.groups.filter { it.type == TRACK_TYPE_TEXT }
 
                         playerSelectedSubtitleTracks =

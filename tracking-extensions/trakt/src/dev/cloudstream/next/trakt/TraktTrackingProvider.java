@@ -11,6 +11,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider;
+import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadataProvider;
+import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata;
+import com.lagradost.cloudstream3.tracking.CatalogLibraryProvider;
+import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider;
 import com.lagradost.cloudstream3.tracking.TrackingTasteProvider;
 import com.lagradost.cloudstream3.tracking.CatalogTrailerProvider;
@@ -21,13 +25,15 @@ import com.lagradost.cloudstream3.tracking.CatalogEntry;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingTitle;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
+import com.lagradost.cloudstream3.tracking.PlaybackCheckpoint;
+import com.lagradost.cloudstream3.tracking.PlaybackSyncProvider;
 import org.json.JSONObject;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMetadataProvider, TrackingTasteProvider, CatalogTrailerProvider {
+final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisodeMetadataProvider, CatalogLibraryProvider, CatalogMetadataProvider, TrackingTasteProvider, CatalogTrailerProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -62,6 +68,14 @@ final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMeta
         try {String token=access(profile);return api.episodes(session.client(profile),token,title);}
         catch(Exception e){throw new IllegalStateException("Trakt episodes unavailable",e);}
     }
+    @Override public List<CatalogEpisodeMetadata> episodeMetadata(String profile,TrackingTitle title,int season,String language){
+        try{check();return api.episodeMetadata(session.client(profile),null,title,season,language);}
+        catch(Exception e){throw new IllegalStateException("Trakt episode metadata unavailable",e);}
+    }
+    @Override public CatalogLibrarySnapshot librarySnapshot(String profile,int limit){
+        try{String token=access(profile);return api.librarySnapshot(session.client(profile),token,limit);}
+        catch(Exception e){throw new IllegalStateException("Trakt library unavailable",e);}
+    }
     @Override public List<CatalogEntry> catalog(String profile,CatalogSection section,int limit){
         try {String token=access(profile);return api.catalog(session.client(profile),token,section,limit);}
         catch(Exception e){throw new IllegalStateException("Trakt catalog unavailable",e);}
@@ -70,6 +84,22 @@ final class TraktTrackingProvider implements CatalogEpisodeProvider, CatalogMeta
     @Override public List<TrackingEvent> history(String profile,int limit){try{String token=access(profile);return api.history(session.client(profile),token,limit);}catch(Exception e){throw new IllegalStateException("Trakt history unavailable");}}
     @Override public boolean rate(String profile,TrackingTitle title,Boolean liked){try{if(TraktApi.ratingPayload(title,liked)==null)return false;return api.rate(session.client(profile),access(profile),title,liked);}catch(Exception e){throw new IllegalStateException("Trakt rating unavailable",e);}}
     @Override public boolean record(String profile,TrackingEvent event){try{if(TraktApi.watchPayload(event)==null)return false;String token=access(profile);return api.record(session.client(profile),token,event);}catch(Exception e){throw new IllegalStateException("Trakt sync unavailable");}}
+    @Override public String playbackAccountKey(String profile){return closed?null:session.binding(profile);}
+    private String boundAccess(String profile,String binding)throws Exception {
+        if(binding==null||!binding.equals(session.binding(profile)))throw new IllegalStateException("Playback authorization changed");
+        String token=access(profile);
+        if(!binding.equals(session.binding(profile)))throw new IllegalStateException("Playback authorization changed");
+        return token;
+    }
+    @Override public List<PlaybackCheckpoint> playback(String profile,String binding,int limit){
+        try{return api.playback(session.client(profile),boundAccess(profile,binding),limit);}catch(Exception e){throw new IllegalStateException("Trakt playback unavailable",e);}
+    }
+    @Override public boolean savePlayback(String profile,String binding,PlaybackCheckpoint checkpoint){
+        try{return api.savePlayback(session.client(profile),boundAccess(profile,binding),checkpoint);}catch(Exception e){throw new IllegalStateException("Trakt playback sync unavailable",e);}
+    }
+    @Override public boolean removePlayback(String profile,String binding,String id){
+        try{return api.removePlayback(session.client(profile),boundAccess(profile,binding),id);}catch(Exception e){throw new IllegalStateException("Trakt playback removal unavailable",e);}
+    }
     private boolean alive(Context ctx){return !closed&&(!(ctx instanceof Activity)||(!((Activity)ctx).isFinishing()&&!((Activity)ctx).isDestroyed()));}
     private void show(Context ctx,String title,String message){if(alive(ctx))new AlertDialog.Builder(ctx).setTitle(title).setMessage(message).setPositiveButton(android.R.string.ok,null).show();}
     @Override public void configure(Context ctx,String profile,Runnable changed){

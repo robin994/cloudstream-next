@@ -53,6 +53,8 @@ import com.lagradost.cloudstream3.tracking.CatalogInfo
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider
 import com.lagradost.cloudstream3.tracking.CatalogEpisode
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider
+import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata
+import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadataProvider
 import com.lagradost.cloudstream3.tracking.TrackingJournal
 import com.lagradost.cloudstream3.tracking.TrackingKind
 import com.lagradost.cloudstream3.tracking.TrackingRegistry
@@ -94,10 +96,28 @@ class CatalogDetailFragment : Fragment() {
                 b.getLong("release").takeIf { b.containsKey("release") }, b.getString("releaseLabel"))
         }.getOrNull() }
     }
+    private fun validCloudResume(): Boolean {
+        val session = com.lagradost.cloudstream3.tracking.PlaybackSync.active(profile) ?: return false
+        return arguments?.getString("cloudResumeProfile") == session.identity && arguments?.getString("cloudResumeBinding") == session.binding
+    }
     private var coordinates = CatalogCoordinates()
     private var episodeTitle: String? = null
     private var entry: CatalogEntry? = null
     private var episodes: List<CatalogEpisode>? = null
+    private var localEpisodeMetadata = emptyMap<Pair<Int,Int>, CatalogEpisodeMetadata>()
+    private var explicitEpisodeCoordinates = emptySet<Pair<Int,Int>>()
+    private var unseasonedEpisodeNumbers = emptySet<Int>()
+    private var singleSeasonConfirmed = false
+    private val enrichedEpisodes = mutableMapOf<Int,List<CatalogEpisodeMetadata>>()
+    private var metadataJob: Job? = null
+    private var metadataSeason: Int? = null
+    private var metadataProvider: CatalogEpisodeMetadataProvider? = null
+    private var metadataSeries: TrackingTitle? = null
+    private fun resetEpisodeMetadata() {
+        metadataJob?.cancel(); metadataJob = null; metadataSeason = null
+        metadataProvider = null; metadataSeries = null; enrichedEpisodes.clear()
+        localEpisodeMetadata = emptyMap(); explicitEpisodeCoordinates = emptySet(); unseasonedEpisodeNumbers = emptySet(); singleSeasonConfirmed = false
+    }
     private var playback: Job? = null
     private var episodeJob: Job? = null
     private var infoJob: Job? = null
@@ -243,7 +263,7 @@ class CatalogDetailFragment : Fragment() {
         val item = read(arguments) ?: return TextView(ctx).apply { setText(R.string.next_catalog_no_titles) }
         val previousEntry = entry
         val currentProfile = DataStoreHelper.currentAccount
-        if (profile.isNotEmpty() && profile != currentProfile) { info = null; episodes = null; visibleSeason = null; seasonPage = 0; sourcePage = null; previewMedia = null; previewCandidates = emptyList() }
+        if (profile.isNotEmpty() && profile != currentProfile) { resetEpisodeMetadata(); info = null; episodes = null; visibleSeason = null; seasonPage = 0; sourcePage = null; previewMedia = null; previewCandidates = emptyList() }
         profile = currentProfile
         entry = previousEntry?.takeIf { old -> CatalogIdentity.same(old.media, item.media) || sourcePage != null } ?: item
         savedInstanceState?.let { data ->
@@ -253,6 +273,10 @@ class CatalogDetailFragment : Fragment() {
         }
         if (savedInstanceState == null && arguments?.containsKey("resumeId") == true && !selectionChanged) {
             coordinates = CatalogCoordinates(arguments?.getInt("resumeSeason",1) ?: 1, (arguments?.getInt("resumeEpisode",1) ?: 1).coerceAtLeast(1), arguments?.getInt("sourceParent")?.let(DataStoreHelper::getDub))
+            selectionChanged = true
+        }
+        if (savedInstanceState == null && arguments?.containsKey("cloudResumePercent") == true && validCloudResume()) {
+            coordinates = CatalogCoordinates(arguments?.getInt("resumeSeason",1) ?: 1,arguments?.getInt("resumeEpisode",1) ?: 1)
             selectionChanged = true
         }
         val wide = resources.configuration.screenWidthDp >= 720 || isLayout(TV or EMULATOR)
@@ -444,6 +468,9 @@ class CatalogDetailFragment : Fragment() {
         if (arguments?.getString("sourceUrl") != null) loadSource() else {
             hydrate(); if (entry?.media?.kind != TrackingKind.MOVIE) fetchEpisodes()
         }
+        if (savedInstanceState == null && arguments?.containsKey("cloudResumePercent") == true && validCloudResume()) {
+            startPlayback()
+        }
         // Local playback history is metadata only; do not query sources here.
         if (savedInstanceState == null) viewLifecycleOwner.lifecycleScope.launch {
             val media = entry?.media ?: return@launch
@@ -464,7 +491,7 @@ class CatalogDetailFragment : Fragment() {
         val item = entry ?: return
         val upcoming = future(item)
         val parent = sourcePage?.getId() ?: arguments?.getInt("sourceParent")?.takeIf { arguments?.containsKey("sourceParent") == true }
-        val resumed = parent?.let(DataStoreHelper::getLastWatched) != null
+        val resumed = parent?.let(DataStoreHelper::getLastWatched) != null || arguments?.containsKey("cloudResumePercent") == true
         play?.text = "▶  " + getString(if (resumed) R.string.next_catalog_resume_action else R.string.next_catalog_play)
         play?.isVisible = !upcoming && sourcePage?.comingSoon != true
         val sourceReady = arguments?.getString("sourceUrl") == null || sourcePage != null
@@ -509,7 +536,7 @@ class CatalogDetailFragment : Fragment() {
             val source = choices[which]
             arguments?.putString("sourceApi", source.getString("api")); arguments?.putString("sourceUrl", source.getString("url"))
             arguments?.putBoolean("autoResume", false); arguments?.remove("resumeId"); arguments?.remove("sourceParent")
-            sourceJob?.cancel(); sourceJob = null; sourcePage = null; infoJob?.cancel(); infoJob = null; info = null; episodeJob?.cancel(); episodes = null
+            sourceJob?.cancel(); sourceJob = null; sourcePage = null; infoJob?.cancel(); infoJob = null; info = null; episodeJob?.cancel(); episodes = null; resetEpisodeMetadata()
             stopPreview(); previewMedia = null; previewCandidates = emptyList(); previewAttempted = false; loadSource()
         }.setNegativeButton(android.R.string.cancel,null).show()
     }
@@ -545,8 +572,21 @@ class CatalogDetailFragment : Fragment() {
                         is AnimeLoadResponse -> page.episodes.values.flatten()
                         else -> emptyList()
                     }
-                    episodes = raw.mapIndexedNotNull { index, ep -> val number = ep.episode ?: if (raw.all { it.episode == null }) index+1 else return@mapIndexedNotNull null
-                        CatalogEpisode(ep.season ?: 1, number, ep.name) }.distinctBy { it.season to it.episode }
+                    val allUnnumbered = raw.all { it.episode == null }
+                    val local = raw.mapIndexedNotNull { index, ep ->
+                        val number = ep.episode ?: if (allUnnumbered) index+1 else return@mapIndexedNotNull null
+                        CatalogEpisodeMetadata(ep.season ?: 1, number, ep.name, ep.description, ep.posterUrl,
+                            ep.runTime?.takeIf { it > 0 }?.let { ((it+59)/60).coerceAtLeast(1) }, ep.score?.toDouble(), ep.date)
+                    }
+                    localEpisodeMetadata = local.distinctBy { it.season to it.episode }.associateBy { it.season to it.episode }
+                    unseasonedEpisodeNumbers = raw.filter { it.season == null }.mapNotNull { it.episode }.toSet()
+                    explicitEpisodeCoordinates = raw.mapNotNull { ep ->
+                        val number = ep.episode ?: return@mapNotNull null
+                        // Missing season is safely treated as season one only for explicitly single-season source data.
+                        val season = ep.season ?: return@mapNotNull null
+                        season to number
+                    }.toSet()
+                    episodes = localEpisodeMetadata.values.map { CatalogEpisode(it.season,it.episode,it.title) }
                     if (!selectionChanged && episodes.orEmpty().none { it.season == coordinates.season && it.episode == coordinates.episode }) {
                         episodes.orEmpty().sortedWith(compareBy({ it.season }, { it.episode })).firstOrNull()?.let { coordinates = coordinates.copy(season = it.season, episode = it.episode) }
                     }
@@ -628,7 +668,7 @@ class CatalogDetailFragment : Fragment() {
         val item = entry ?: return
         if (episodes != null || episodeJob?.isActive == true) return
         val provider = TrackingRegistry.active(profile) as? CatalogEpisodeProvider ?: return
-        if (item.media.ids.isEmpty()) return
+        if (item.media.ids.isEmpty() && item.media.year == null) return
         val identity = TrackingRegistry.identity(profile)
         episodeLoading = true; renderEpisodes()
         episodeJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -648,8 +688,36 @@ class CatalogDetailFragment : Fragment() {
             visibleSeason = seasons[which]; seasonPage = 0; renderEpisodes(); seasonButton?.requestFocus()
         }.setNeutralButton(R.string.next_catalog_manual) { _, _ -> manualEpisodes() }.setNegativeButton(android.R.string.cancel, null).show()
     }
+    private fun requestSeasonMetadata(season: Int) {
+        val media = entry?.media ?: return
+        val provider = TrackingRegistry.active(profile) as? CatalogEpisodeMetadataProvider ?: return
+        if (media.ids.isEmpty() && media.year == null) return
+        if (metadataProvider !== provider || metadataSeries != media) {
+            metadataJob?.cancel(); metadataJob = null; metadataSeason = null; enrichedEpisodes.clear()
+            metadataProvider = provider; metadataSeries = media; singleSeasonConfirmed = false
+        }
+        if (enrichedEpisodes.containsKey(season) || (metadataSeason == season && metadataJob?.isActive == true)) return
+        metadataJob?.cancel()
+        metadataSeason = season
+        val identity = TrackingRegistry.identity(profile)
+        val language = Locale.getDefault().language
+        metadataJob = viewLifecycleOwner.lifecycleScope.launch {
+            val canConfirm = season == 1 && unseasonedEpisodeNumbers.isNotEmpty()
+            val result = try { withContext(Dispatchers.IO) {
+                val rich = EpisodeMetadata.fetch(identity,provider,media,season,language)
+                val single = if (canConfirm && rich.isNotEmpty()) runCatching { provider.episodes(identity,media).map { it.season }.filter { it > 0 }.toSet() == setOf(1) }.getOrDefault(false) else false
+                rich to single
+            } }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList<CatalogEpisodeMetadata>() to false }
+            if (DataStoreHelper.currentAccount != profile || TrackingRegistry.active(profile) !== provider || metadataSeries != media || metadataSeason != season) return@launch
+            if (season == 1) singleSeasonConfirmed = result.second
+            enrichedEpisodes[season] = result.first
+            renderEpisodes()
+        }
+    }
     private fun renderEpisodes() {
         val rows = episodeRows ?: return
+        val focusedTag = rows.findFocus()?.tag
         rows.removeAllViews()
         val items = episodes.orEmpty()
         val seasons = items.map { it.season }.distinct().sorted()
@@ -657,26 +725,49 @@ class CatalogDetailFragment : Fragment() {
         seasonButton?.apply { text = season?.let { getString(R.string.next_catalog_season_number, it) } ?: getString(R.string.next_catalog_manual); isEnabled = !episodeLoading }
         episodeMessage?.apply { isVisible = episodeLoading || items.isEmpty(); setText(if (episodeLoading) R.string.next_tracking_loading else R.string.next_catalog_episodes_unavailable) }
         if (season == null) return
+        requestSeasonMetadata(season)
+        val remote = enrichedEpisodes[season].orEmpty().associateBy { it.episode }
         val list = items.filter { it.season == season }.sortedBy { it.episode }
         val maxPage = ((list.size - 1).coerceAtLeast(0)) / 10
         seasonPage = seasonPage.coerceIn(0, maxPage)
         for (episode in list.drop(seasonPage * 10).take(10)) {
+            val key = episode.season to episode.episode
+            val local = localEpisodeMetadata[key] ?: CatalogEpisodeMetadata(episode.season,episode.episode,episode.title,null,null,null,null,null)
+            val details = if (sourcePage == null) {
+                // The catalog title is already bound to this tracker's episode coordinates; prefer localized titles.
+                remote[episode.episode]?.let { EpisodeMetadata.merge(local.copy(title=null),it) } ?: local
+            } else EpisodeMetadata.merge(local, remote[episode.episode]?.takeIf { key in explicitEpisodeCoordinates || (singleSeasonConfirmed && episode.season == 1 && episode.episode in unseasonedEpisodeNumbers) })
+            val title = details.title ?: getString(R.string.next_catalog_episode_number, episode.episode)
             val selected = coordinates.season == episode.season && coordinates.episode == episode.episode
             val line = row().apply {
-                minimumHeight = dp(56); setPadding(dp(16),dp(8),dp(16),dp(8)); isFocusable = true; isClickable = true
+                tag = "episode:${episode.season}:${episode.episode}"
+                minimumHeight = dp(84); setPadding(dp(12),dp(8),dp(12),dp(8)); isFocusable = true; isClickable = true
                 background = GradientDrawable().apply { setColor(if (selected) 0xff303030.toInt() else 0xff202020.toInt()); cornerRadius = dp(8).toFloat() }
                 foreground = androidx.appcompat.content.res.AppCompatResources.getDrawable(requireContext(), R.drawable.outline_drawable_less)
                 setOnClickListener {
                     if (playback?.isActive == true) return@setOnClickListener
                     coordinates = coordinates.copy(season = episode.season, episode = episode.episode)
+                    // Playback matching keeps the original title and explicit numbering, not the translated display name.
                     episodeTitle = episode.title; selectionChanged = true; updateActions(); startPlayback()
                 }
             }
-            line.addView(label(16f, 0xffaaaaaa.toInt(), true).apply { text = episode.episode.toString() }, LinearLayout.LayoutParams(dp(36),-2))
-            line.addView(label(16f, Color.WHITE, true).apply { text = episode.title ?: getString(R.string.next_catalog_episode_number, episode.episode); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0,-2,1f))
+            val thumbnail = ImageView(requireContext()).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply { setColor(0xff303030.toInt()); cornerRadius = dp(6).toFloat() }; clipToOutline = true
+                loadImage(details.imageUrl ?: info?.entry?.backdropUrl ?: entry?.backdropUrl ?: entry?.media?.posterUrl)
+            }
+            line.addView(label(15f, 0xffaaaaaa.toInt(), true).apply { text = episode.episode.toString() }, LinearLayout.LayoutParams(dp(32),-2))
+            line.addView(thumbnail, LinearLayout.LayoutParams(dp(112),dp(63)).apply { marginEnd = dp(12) })
+            val textColumn = column()
+            textColumn.addView(label(16f, Color.WHITE, true).apply { text = title; maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+            val infoLine = listOfNotNull(details.runtimeMinutes?.let { getString(R.string.next_episode_runtime,it) },details.rating?.let { "★ " + String.format(Locale.getDefault(),"%.1f",it) }).joinToString(" · ")
+            if (infoLine.isNotEmpty()) textColumn.addView(label(12f,0xffbbbbbb.toInt()).apply { text = infoLine })
+            details.overview?.takeIf { it.isNotBlank() }?.let { overview -> textColumn.addView(label(13f,0xffcccccc.toInt()).apply { text = overview; maxLines=2; ellipsize=TextUtils.TruncateAt.END }) }
+            line.addView(textColumn, LinearLayout.LayoutParams(0,-2,1f))
             line.addView(label(17f, Color.WHITE).apply { text = "▶" })
-            line.contentDescription = getString(R.string.next_catalog_episode_selection, episode.season, episode.episode) + " · " + (episode.title ?: "") + " · " + getString(R.string.next_catalog_play)
+            line.contentDescription = getString(R.string.next_catalog_episode_selection, episode.season, episode.episode) + " · " + title + " · " + getString(R.string.next_catalog_play)
             rows.addView(line, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(6) })
+            if (focusedTag != null && line.tag == focusedTag) line.requestFocus()
         }
         if (maxPage > 0) {
             val controls = row()
@@ -734,14 +825,33 @@ class CatalogDetailFragment : Fragment() {
                 val (sourceIndex, resolved) = first
                 val page = resolved.page
                 val mainId = page.getId()
+                val trackerEntry = info?.entry ?: item.takeIf { arguments?.getString("sourceUrl") == null }
+                val episodeArtwork = resolved.episodes.drop(resolved.selectedIndex).take(2).map { ep ->
+                    val coordinate = (ep.season ?: 1) to ep.episode
+                    val trackerImage = enrichedEpisodes[coordinate.first]?.firstOrNull { it.episode == coordinate.second }?.imageUrl
+                    val safe = ep.season != null && (sourcePage == null || coordinate in explicitEpisodeCoordinates || (singleSeasonConfirmed && coordinate.first == 1 && coordinate.second in unseasonedEpisodeNumbers))
+                    ep to ResumeArtwork.image(trackerImage?.takeIf { safe },true)
+                }
                 withContext(Dispatchers.IO) {
                     if (!resolver.active()) return@withContext
                     setKey(DOWNLOAD_HEADER_CACHE, mainId.toString(), DownloadObjects.DownloadHeaderCached(page.apiName, page.url, page.type, page.name, page.posterUrl, System.currentTimeMillis(), mainId))
                     TrackingJournal.remember(profile, mainId, page, current.media)
+                    // Retain provider-independent artwork even if the video source has no poster or later changes URL.
+                    trackerEntry?.let { ResumeArtwork.rememberCatalog(profile,mainId,it) }
+                    episodeArtwork.forEach { (episode,art) -> ResumeArtwork.rememberEpisode(profile,episode,art) }
                     DataStoreHelper.setDub(mainId, resolved.audio)
                 }
                 if (!resolver.active()) return@launch
-                activity?.navigate(R.id.global_to_navigation_player, GeneratorPlayer.newInstance(CatalogPlaybackGenerator(resolver, sourceIndex, resolved), resolved.selectedIndex, HashMap(page.syncData)))
+                val playerArgs = GeneratorPlayer.newInstance(CatalogPlaybackGenerator(resolver, sourceIndex, resolved), resolved.selectedIndex, HashMap(page.syncData))
+                val cloudPercent = arguments?.getDouble("cloudResumePercent",-1.0)?.takeIf { it.isFinite() && it >= 1.0 && it < 100.0 }
+                if (cloudPercent != null && validCloudResume() &&
+                    (current.media.kind == TrackingKind.MOVIE || (selected.season == arguments?.getInt("resumeSeason") && selected.episode == arguments?.getInt("resumeEpisode")))) {
+                    playerArgs.putDouble("cloudResumePercent",cloudPercent)
+                    playerArgs.putString("cloudResumeBinding",arguments?.getString("cloudResumeBinding"))
+                    playerArgs.putInt("cloudResumeId",resolved.episodes[resolved.selectedIndex].id)
+                    arguments?.remove("cloudResumePercent")
+                }
+                activity?.navigate(R.id.global_to_navigation_player, playerArgs)
                 status?.isVisible = false
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { status?.setText(R.string.next_catalog_no_playable) }
@@ -757,6 +867,7 @@ class CatalogDetailFragment : Fragment() {
     override fun onDestroyView() {
         stopPreview(); preview = null; previewButton = null; muteButton = null; previewFallback = null; like = null; dislike = null; sourceSelect = null
         sourceJob?.cancel(); sourceJob = null
+        metadataJob?.cancel(); metadataJob = null; metadataSeason = null
         playback?.cancel(); episodeJob?.cancel(); infoJob?.cancel(); playback = null; episodeJob = null; infoJob = null
         play = null; save = null; selection = null; audio = null; remind = null; status = null; spinner = null; cancel = null
         art = null; titleView = null; metaView = null; taglineView = null; overviewView = null; overviewAction = null; attribution = null

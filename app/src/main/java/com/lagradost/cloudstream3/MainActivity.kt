@@ -39,6 +39,7 @@ import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.ui.catalog.CatalogDetailFragment
 import com.lagradost.cloudstream3.ui.catalog.CatalogViewModel
 import com.lagradost.cloudstream3.tracking.TrackingRegistry
+import com.lagradost.cloudstream3.tracking.BundledTracking
 import androidx.appcompat.app.AppCompatActivity
 import androidx.cardview.widget.CardView
 import androidx.core.content.edit
@@ -217,6 +218,16 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     fun openTrackingServices() { nextTrackingUi?.manage() }
     fun openCatalogDetails(entry: CatalogEntry) {
         navigate(R.id.navigation_catalog_detail, CatalogDetailFragment.arguments(entry))
+    }
+    fun openCloudResume(point: com.lagradost.cloudstream3.tracking.PlaybackCheckpoint) {
+        val profile = DataStoreHelper.currentAccount
+        val session = com.lagradost.cloudstream3.tracking.PlaybackSync.active(profile) ?: return
+        val args = CatalogDetailFragment.arguments(CatalogEntry(point.media,point.backdropUrl,null,null,null))
+        args.putDouble("cloudResumePercent",point.percent)
+        args.putString("cloudResumeProfile",session.identity)
+        args.putString("cloudResumeBinding",session.binding)
+        args.putInt("resumeSeason",point.season ?: 1); args.putInt("resumeEpisode",point.episode ?: 1)
+        navigate(R.id.navigation_catalog_detail,args)
     }
     /** Standard movie/series entry points share the new product page, including resume. */
     fun openSourceDetails(card: com.lagradost.cloudstream3.SearchResponse, autoResume: Boolean = false, alternatives: List<com.lagradost.cloudstream3.SearchResponse> = emptyList()): Boolean {
@@ -703,6 +714,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
 
     override fun onResume() {
         super.onResume()
+        binding?.nextTopBar?.setProfile(DataStoreHelper.getCurrentAccount())
         afterPluginsLoadedEvent += ::onAllPluginsLoaded
         setActivityInstance(this)
         try {
@@ -732,8 +744,11 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
-            binding?.nextTopBar?.handleHomeContentDown(currentFocus, binding?.navHostFragment) == true) return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (binding?.nextTopBar?.handleHomeContentDown(currentFocus, binding?.navHostFragment) == true) return true
+            } else binding?.nextTopBar?.cancelPendingSourceFocus()
+        }
         return CommonActivity.dispatchKeyEvent(this, event) ?: super.dispatchKeyEvent(event)
     }
 
@@ -1383,6 +1398,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             }
         } else if (lastError == null) {
             ioSafe {
+                BundledTracking.ensureLoaded(this@MainActivity)
                 DataStoreHelper.currentHomePage?.let { homeApi ->
                     mainPluginsLoadedEvent.invoke(loadSinglePlugin(this@MainActivity, homeApi))
                 } ?: run {
@@ -1872,8 +1888,14 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             onRecommendations = { catalogue.selectPersonal(true) }
             onBrowseSources = { catalogue.selectPersonal(false) }
             observe(catalogue.personal) { setPersonalHome(it) }
+            // The profile selector can be a separate Activity. Observe the actual selected
+            // profile independently of Home's asynchronous reload events.
+            lifecycleScope.launch {
+                DataStoreHelper.selectedAccountNumberFlow.collect {
+                    binding?.nextTopBar?.setProfile(DataStoreHelper.getCurrentAccount())
+                }
+            }
             observe(home.currentAccount) {
-                setProfile(it ?: DataStoreHelper.getCurrentAccount())
                 if (navController.currentDestination?.id == R.id.navigation_discover) catalogue.refresh(discover = true)
                 else if (navController.currentDestination?.id == R.id.navigation_home && catalogue.personal.value == true) catalogue.refresh()
             }

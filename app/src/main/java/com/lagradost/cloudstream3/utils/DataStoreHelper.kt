@@ -13,7 +13,6 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKeys
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKeyClass
-import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.EpisodeResponse
 import com.lagradost.cloudstream3.MainActivity
@@ -25,6 +24,9 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.syncproviders.AccountManager
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
 import com.lagradost.cloudstream3.ui.WatchType
+import com.lagradost.cloudstream3.ui.catalog.PersonalLibraryChanges
+import com.lagradost.cloudstream3.ui.catalog.ResumeArtwork
+import com.lagradost.cloudstream3.ui.catalog.ResumeProgress
 import com.lagradost.cloudstream3.ui.library.ListSorting
 import com.lagradost.cloudstream3.ui.player.ExtractorUri
 import com.lagradost.cloudstream3.ui.player.NEXT_WATCH_EPISODE_PERCENTAGE
@@ -198,13 +200,11 @@ object DataStoreHelper {
             }
         }
 
-    fun setAccount(account: Account, showToast : Boolean = true) {
+    @Suppress("UNUSED_PARAMETER") // Keep the existing signature for callers. Profile changes are silent.
+    fun setAccount(account: Account, showToast: Boolean = false) {
         val homepage = currentHomePage
         selectedKeyIndex = account.keyIndex
         AccountManager.updateAccountIds()
-        if(showToast) {
-            showToast(context?.getString(R.string.logged_account, account.name) ?: account.name)
-        }
         MainActivity.bookmarksUpdatedEvent(true)
         MainActivity.reloadLibraryEvent(true)
         val oldAccount = accounts.find { it.keyIndex == account.keyIndex }
@@ -212,8 +212,10 @@ object DataStoreHelper {
             // This is not a new account, and the homepage has changed, reload it
             MainActivity.reloadHomeEvent(true)
         }
-        _selectedAccountNumberFlow.value += 1
+        notifyProfilesChanged()
     }
+
+    fun notifyProfilesChanged() { _selectedAccountNumberFlow.value += 1 }
 
     fun getDefaultAccount(context: Context): Account {
         return accounts.let { currentAccounts ->
@@ -523,6 +525,7 @@ object DataStoreHelper {
     fun deleteAllResumeStateIds() {
         val folder = "$currentAccount/$RESULT_RESUME_WATCHING"
         removeKeys(folder)
+        PersonalLibraryChanges.notifyChanged()
     }
 
     fun deleteBookmarkedData(id: Int?) {
@@ -530,6 +533,7 @@ object DataStoreHelper {
         AccountManager.localListApi.requireLibraryRefresh = true
         removeKey("$currentAccount/$RESULT_WATCH_STATE", id.toString())
         removeKey("$currentAccount/$RESULT_WATCH_STATE_DATA", id.toString())
+        PersonalLibraryChanges.notifyChanged()
     }
 
     fun getAllResumeStateIds(): List<Int>? {
@@ -574,6 +578,7 @@ object DataStoreHelper {
         updateTime: Long? = null,
     ) {
         if (parentId == null) return
+        val old = getLastWatched(parentId)
         setKey(
             "$currentAccount/$RESULT_RESUME_WATCHING",
             parentId.toString(),
@@ -586,6 +591,7 @@ object DataStoreHelper {
                 isFromDownload,
             )
         )
+        if (old?.episodeId != episodeId || old?.season != season || old?.episode != episode || old?.isFromDownload != isFromDownload) PersonalLibraryChanges.notifyChanged()
     }
 
     private fun removeLastWatchedOld(parentId: Int?) {
@@ -595,7 +601,9 @@ object DataStoreHelper {
 
     fun removeLastWatched(parentId: Int?) {
         if (parentId == null) return
+        val existed = getLastWatched(parentId) != null
         removeKey("$currentAccount/$RESULT_RESUME_WATCHING", parentId.toString())
+        if (existed) PersonalLibraryChanges.notifyChanged()
     }
 
     fun getLastWatched(id: Int?): DownloadObjects.ResumeWatching? {
@@ -617,6 +625,7 @@ object DataStoreHelper {
     fun setBookmarkedData(id: Int?, data: BookmarkedData) {
         if (id == null) return
         setKey("$currentAccount/$RESULT_WATCH_STATE_DATA", id.toString(), data)
+        PersonalLibraryChanges.notifyChanged()
         AccountManager.localListApi.requireLibraryRefresh = true
     }
 
@@ -676,11 +685,13 @@ object DataStoreHelper {
         if (id == null) return
         AccountManager.localListApi.requireLibraryRefresh = true
         removeKey("$currentAccount/$RESULT_FAVORITES_STATE_DATA", id.toString())
+        PersonalLibraryChanges.notifyChanged()
     }
 
     fun setFavoritesData(id: Int?, data: FavoritesData) {
         if (id == null) return
         setKey("$currentAccount/$RESULT_FAVORITES_STATE_DATA", id.toString(), data)
+        PersonalLibraryChanges.notifyChanged()
         AccountManager.localListApi.requireLibraryRefresh = true
     }
 
@@ -738,6 +749,11 @@ object DataStoreHelper {
             // save resume
             when (resumeMeta) {
                 is ResultEpisode -> {
+                    // The stored resume pointer can advance to the next episode at the completion threshold.
+                    // Save that episode's own image, not the image of the one just finished.
+                    if (getLastWatched(resumeMeta.parentId)?.episodeId != resumeMeta.id) {
+                        ResumeArtwork.rememberEpisode(currentAccount,resumeMeta)
+                    }
                     setLastWatched(
                         resumeMeta.parentId,
                         resumeMeta.id,
@@ -757,6 +773,9 @@ object DataStoreHelper {
                     )
                 }
             }
+        }
+        if (duration > 0 && duration >= 30_000 && ResumeProgress.from(previous?.position,previous?.duration)?.percent != ResumeProgress.from(position,duration)?.percent) {
+            PersonalLibraryChanges.notifyChanged()
         }
     }
 
@@ -795,6 +814,7 @@ object DataStoreHelper {
             deleteBookmarkedData(id)
         } else {
             setKey("$currentAccount/$RESULT_WATCH_STATE", id.toString(), status)
+            PersonalLibraryChanges.notifyChanged()
         }
     }
 

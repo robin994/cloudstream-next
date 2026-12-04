@@ -15,7 +15,6 @@ import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
-import android.widget.PopupMenu
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
 import androidx.core.view.isVisible
@@ -33,7 +32,6 @@ import androidx.core.view.doOnLayout
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
-import com.lagradost.cloudstream3.APIHolder.getApiFromNameNull
 import com.lagradost.cloudstream3.AllLanguagesName
 import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKey
@@ -59,10 +57,7 @@ import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.home.HomeFragment
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.bindChips
 import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.currentSpan
-import com.lagradost.cloudstream3.ui.home.HomeFragment.Companion.updateChips
-import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.next.BrowseFilter
-import com.lagradost.cloudstream3.ui.next.SearchScope
 import com.lagradost.cloudstream3.ui.result.ResultFragment
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
 import com.lagradost.cloudstream3.ui.result.setLinearListLayout
@@ -71,7 +66,6 @@ import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
 import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLandscape
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
-import com.lagradost.cloudstream3.utils.AppContextUtils.filterProviderByPreferredMedia
 import com.lagradost.cloudstream3.utils.AppContextUtils.filterSearchResultByFilmQuality
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiProviderLangSettings
 import com.lagradost.cloudstream3.utils.AppContextUtils.getApiSettings
@@ -117,7 +111,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
     }
 
     private val searchViewModel: SearchViewModel by activityViewModels()
-    private val homeViewModel: HomeViewModel by activityViewModels()
     private var bottomSheetDialog: BottomSheetDialog? = null
 
     private val speechRecognizerLauncher =
@@ -166,29 +159,29 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         afterPluginsLoadedEvent -= ::reloadRepos
     }
 
-    var selectedSearchTypes = mutableListOf<TvType>()
-    var selectedApis = mutableSetOf<String>()
-    private var searchScope = SearchScope.ALL
+    private fun searchFilters() = SearchFilters.load(currentAccount)
+    private fun eligibleProviders(ctx: android.content.Context): Map<String, Set<TvType>> {
+        val enabled = ctx.getApiSettings()
+        return com.lagradost.cloudstream3.APIHolder.apis.withLock {
+            com.lagradost.cloudstream3.APIHolder.apis.filter { it.name in enabled }.associate { it.name to it.supportedTypes }
+        }
+    }
     private var submittedQuery: String? = null
     private var typingJob: Job? = null
     private var restoringQuery = false
 
-    /**
-     * Will filter all providers by preferred media and selectedSearchTypes.
-     * If that results in no available providers then only filter
-     * providers by preferred media
-     **/
+    /** Only the original CloudStream filter controls the search scope. */
     fun search(query: String?, saveHistory: Boolean = true, force: Boolean = false) {
         val text = query?.trim().orEmpty()
         if (text.length < 2) return
         typingJob?.cancel()
         context?.let { ctx ->
             // All sources means all currently loaded, language-enabled sources, independent of Home categories.
-            val eligible = ctx.getApiSettings().toSet()
-            val current = homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage
-            val candidates = searchScope.providers(eligible, current, selectedApis)
-            val types = if (searchScope == SearchScope.CUSTOM) selectedSearchTypes.toSet() else emptySet()
-            val includeCatalog = searchScope == SearchScope.ALL
+            val eligible = eligibleProviders(ctx)
+            val filters = searchFilters()
+            val candidates = filters.providers(eligible)
+            val types = filters.types.orEmpty()
+            val includeCatalog = filters.includeCatalog(eligible)
             submittedQuery = text
             if (!force && searchViewModel.sameRequest(text, candidates, includeCatalog, types)) {
                 if (saveHistory) searchViewModel.rememberQuery(text)
@@ -209,20 +202,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
     private fun reloadRepos(success: Boolean = false) = main {
         searchViewModel.reloadRepos()
         if (success) submittedQuery?.let { search(it, saveHistory = false) }
-        context?.filterProviderByPreferredMedia(hasHomePageIsRequired = false)?.let { validAPIs ->
-            bindChips(
-                binding?.tvtypesChipsScroll?.tvtypesChips,
-                selectedSearchTypes,
-                validAPIs.flatMap { api -> api.supportedTypes }.distinct()
-            ) { list ->
-                if (selectedSearchTypes.toSet() != list.toSet()) {
-                    DataStoreHelper.searchPreferenceTags = list
-                    selectedSearchTypes.clear()
-                    selectedSearchTypes.addAll(list)
-                    search(binding?.mainSearch?.query?.toString())
-                }
-            }
-        }
+
     }
 
     override fun fixLayout(view: View) {
@@ -281,54 +261,16 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         val searchExitIcon =
             binding.mainSearch.findViewById<ImageView>(androidx.appcompat.R.id.search_close_btn)
 
-        selectedApis = DataStoreHelper.searchPreferenceProviders.toMutableSet()
-
-        searchScope = searchViewModel.searchScope
-        fun updateScopeLabel() {
-            val current = homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage
-            val currentAvailable = getApiFromNameNull(current) != null
-            binding.nextSearchScope.setText(when (searchScope) {
-                SearchScope.ALL -> R.string.next_search_scope_all_short
-                SearchScope.CURRENT -> R.string.next_search_scope_current_short
-                SearchScope.CUSTOM -> R.string.next_search_scope_custom_short
-            })
-            binding.nextSearchScope.contentDescription = when (searchScope) {
-                SearchScope.ALL -> getString(R.string.next_search_scope_all)
-                SearchScope.CUSTOM -> getString(R.string.next_search_scope_custom)
-                SearchScope.CURRENT -> if (currentAvailable) getString(R.string.next_search_current_named, current) else getString(R.string.next_search_no_source)
-            }
-        }
-        fun changeScope(scope: SearchScope) {
-            searchScope = scope
-            searchViewModel.searchScope = scope
-            updateScopeLabel()
-            submittedQuery?.let { search(it, saveHistory = false, force = true) }
-        }
-        binding.nextSearchScope.setOnClickListener { anchor ->
-            PopupMenu(requireContext(), anchor).apply {
-                val current = homeViewModel.apiName.value ?: DataStoreHelper.currentHomePage
-                val available = getApiFromNameNull(current) != null
-                menu.add(0, 1, 0, R.string.next_search_scope_all).isCheckable = true
-                menu.add(0, 2, 1, if (available) getString(R.string.next_search_current_named, current) else getString(R.string.next_search_no_source)).apply { isCheckable = true; isEnabled = available }
-                menu.add(0, 3, 2, R.string.next_search_scope_custom).isCheckable = true
-                menu.setGroupCheckable(0, true, true)
-                menu.findItem(searchScope.ordinal + 1).isChecked = true
-                setOnMenuItemClickListener { item ->
-                    if (item.itemId == 3) binding.searchFilter.performClick()
-                    else changeScope(if (item.itemId == 1) SearchScope.ALL else SearchScope.CURRENT)
-                    true
-                }
-                show()
-            }
-        }
-        updateScopeLabel()
-
         binding.searchFilter.setOnClickListener { searchView ->
             searchView?.context?.let { ctx ->
                 val validAPIs = com.lagradost.cloudstream3.APIHolder.apis.withLock { com.lagradost.cloudstream3.APIHolder.apis.filter { it.name in ctx.getApiSettings() } }
+                val profile = currentAccount
+                val original = searchFilters()
+                val allNames = validAPIs.map { it.name }.toSet()
+                val validTypes = validAPIs.flatMap { it.supportedTypes }.distinct()
+                val currentSelectedApis = (original.selectedProviders ?: allNames).toMutableSet()
+                var draftTypes = (original.types ?: validTypes.toSet()).toMutableSet()
                 var currentValidApis = listOf<MainAPI>()
-                val currentSelectedApis = if (selectedApis.isEmpty() && searchScope != SearchScope.CUSTOM) validAPIs.map { it.name }
-                    .toMutableSet() else selectedApis.toMutableSet()
 
                 val builder =
                     BottomSheetDialog(ctx)
@@ -345,8 +287,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 builder.show()
                 builder.let { dialog ->
                     var applied = false
-                    val previousSelectedApis = selectedApis.toSet()
-                    val previousSelectedSearchTypes = selectedSearchTypes.toSet()
 
                     val isMultiLang = ctx.getApiProviderLangSettings().let { set ->
                         set.size > 1 || set.contains(AllLanguagesName)
@@ -361,7 +301,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     listView?.choiceMode = AbsListView.CHOICE_MODE_MULTIPLE
 
                     listView?.setOnItemClickListener { _, _, i, _ ->
-                        if (currentValidApis.isNotEmpty()) {
+                        if (i in currentValidApis.indices) {
                             val api = currentValidApis[i].name
                             if (currentSelectedApis.contains(api)) {
                                 listView.setItemChecked(i, false)
@@ -388,42 +328,24 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                                 )?.plus(" ") ?: ""
                             }${it.name}" else it.name
                         }
+                        arrayAdapter.addAll(names)
+                        arrayAdapter.notifyDataSetChanged()
+                        listView?.clearChoices()
                         for ((index, api) in currentValidApis.map { it.name }.withIndex()) {
                             listView?.setItemChecked(index, currentSelectedApis.contains(api))
                         }
-
-                        //arrayAdapter.notifyDataSetChanged()
-                        arrayAdapter.addAll(names)
-                        arrayAdapter.notifyDataSetChanged()
                     }
 
                     bindChips(
                         selectMainpageBinding.tvtypesChipsScroll.tvtypesChips,
-                        selectedSearchTypes,
-                        validAPIs.flatMap { api -> api.supportedTypes }.distinct()
+                        draftTypes.toList(),
+                        validTypes
                     ) { list ->
+                        draftTypes = list.toMutableSet()
                         updateList(list)
-
-                        // refresh selected chips in main chips
-                        if (selectedSearchTypes.toSet() != list.toSet()) {
-                            selectedSearchTypes.clear()
-                            selectedSearchTypes.addAll(list)
-                            updateChips(
-                                binding.tvtypesChipsScroll.tvtypesChips,
-                                selectedSearchTypes
-                            )
-
-                        }
                     }
 
-
-                    cancelBtt?.setOnClickListener {
-                        dialog.dismissSafe()
-                    }
-
-                    cancelBtt?.setOnClickListener {
-                        dialog.dismissSafe()
-                    }
+                    cancelBtt?.setOnClickListener { dialog.dismissSafe() }
 
                     applyBtt?.setOnClickListener {
                         applied = true
@@ -431,17 +353,13 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     }
 
                     dialog.setOnDismissListener {
-                        if (applied) {
-                            DataStoreHelper.searchPreferenceProviders = currentSelectedApis.toList()
-                            DataStoreHelper.searchPreferenceTags = selectedSearchTypes.toList()
-                            selectedApis = currentSelectedApis
-                            changeScope(SearchScope.CUSTOM)
-                        } else {
-                            selectedApis = previousSelectedApis.toMutableSet()
-                            selectedSearchTypes = previousSelectedSearchTypes.toMutableList()
+                        if (applied && currentAccount == profile) {
+                            val filters = SearchFilters.fromDialog(allNames, validTypes.toSet(), currentSelectedApis, draftTypes)
+                            filters.save(profile)
+                            submittedQuery?.let { search(it, saveHistory = false, force = true) }
                         }
                     }
-                    updateList(selectedSearchTypes.toList())
+                    updateList(draftTypes.toList())
                 }
             }
         }
@@ -449,8 +367,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         val settingsManager = context?.let { PreferenceManager.getDefaultSharedPreferences(it) }
         val groupDuplicates = settingsManager?.getBoolean("advanced_search", true) ?: true
         // The live result grid replaces the separate suggestions overlay during typing.
-
-        selectedSearchTypes = DataStoreHelper.searchPreferenceTags.toMutableList()
 
         if (!isLayout(PHONE)) {
             binding.searchFilter.isFocusable = true
@@ -479,8 +395,8 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             binding.mainSearch.findViewById<View>(androidx.appcompat.R.id.search_src_text)?.apply {
                 nextFocusDownId = down
                 nextFocusUpId = R.id.next_nav_search
+                nextFocusRightId = R.id.search_filter
             }
-            binding.nextSearchScope.nextFocusDownId = down
             binding.searchFilter.nextFocusDownId = down
             binding.searchFilter.nextFocusRightId = result
             binding.searchHistoryRecycler.nextFocusRightId = result
@@ -535,11 +451,6 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             }
         })
 
-        observe(homeViewModel.apiName) {
-            updateScopeLabel()
-            if (searchScope == SearchScope.CURRENT) submittedQuery?.let { search(it, saveHistory = false) }
-        }
-
         val manager = SearchGridLayoutManager(binding.searchMasterRecycler, isTv)
         manager.leftTarget = {
             val pane = if (binding.searchSuggestionsRecycler.isVisible) binding.searchSuggestionsRecycler else binding.searchHistoryRecycler
@@ -592,7 +503,9 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         fun renderResults() {
             val query = submittedQuery
             val list = searchViewModel.resultsFor(query)
-            val catalog = searchViewModel.catalogSearch.value?.takeIf { it.query == query && searchScope == SearchScope.ALL }
+            val filters = searchFilters()
+            val catalog = searchViewModel.catalogSearch.value?.takeIf { it.query == query && context?.let { ctx -> filters.includeCatalog(eligibleProviders(ctx)) } == true }
+                ?.let { state -> state.copy(items = state.items.filter { filters.acceptsCatalog(it.media.kind) }) }
             val report = searchViewModel.sourceSearch.value?.takeIf { it.query == query }
             val sourceLoading = searchViewModel.searchResponse.value is Resource.Loading
             val loading = query != null && (sourceLoading || catalog?.loading == true || (report?.let { it.finished < it.total } == true))
@@ -648,11 +561,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 SEARCH_HISTORY_OPEN -> {
                     if (searchItem == null) return@SearchHistoryAdaptor
                     searchViewModel.clearSearch()
-                    if (searchItem.type.isNotEmpty())
-                        updateChips(
-                            binding.tvtypesChipsScroll.tvtypesChips,
-                            searchItem.type.toMutableList()
-                        )
+                    // Recent queries use the current profile's classic filter selection.
                     binding.mainSearch.setQuery(searchItem.searchText, true)
                 }
 
@@ -791,7 +700,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         viewLifecycleOwner.lifecycleScope.launch {
             TrackingRegistry.providers.revision.collect {
                 val query = submittedQuery ?: return@collect
-                if (searchScope == SearchScope.ALL && searchViewModel.catalogSearch.value?.provider == null && TrackingRegistry.active(currentAccount) is CatalogMetadataProvider) search(query, saveHistory = false, force = true)
+                if (context?.let { searchFilters().includeCatalog(eligibleProviders(it)) } == true && searchViewModel.catalogSearch.value?.provider == null && TrackingRegistry.active(currentAccount) is CatalogMetadataProvider) search(query, saveHistory = false, force = true)
             }
         }
         if (isTv) {

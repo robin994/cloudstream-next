@@ -49,7 +49,7 @@ class LayoutChecks(unittest.TestCase):
                                    if node.get(ANDROID + "id"))
                 before, after = bindings(original), bindings(current)
                 self.assertFalse(before - after, "Original IDs and widget types must remain")
-                allowed = {("@id/next_top_bar", "com.lagradost.cloudstream3.ui.next.NextNavigationBar"), ("@+id/next_search_scope", "TextView"), ("@+id/next_search_status", "TextView")}
+                allowed = {("@id/next_top_bar", "com.lagradost.cloudstream3.ui.next.NextNavigationBar"), ("@+id/next_search_status", "TextView")}
                 self.assertTrue(set(after - before).issubset(allowed))
 
     def test_search_overlay_below_header(self):
@@ -63,8 +63,11 @@ class LayoutChecks(unittest.TestCase):
             self.assertIs(list(parent)[-1], overlay)
             self.assertIn(history, list(parent))
             self.assertIsNone(overlay.get(ANDROID + "layout_marginTop"))
-            scope = by_id(tree, "next_search_scope")
-            self.assertEqual(scope.get(ANDROID + "focusable"), "true")
+            self.assertFalse(any(node.get(ANDROID + "id", "").endswith("/next_search_scope") for node in tree.iter()))
+            classic_filter = by_id(tree, "search_filter")
+            self.assertEqual(classic_filter.get(ANDROID + "focusable"), "true")
+            self.assertEqual(by_id(tree, "main_search").get(ANDROID + "nextFocusRight"), "@id/search_filter")
+            self.assertEqual(classic_filter.get(ANDROID + "nextFocusLeft"), "@id/main_search")
         columns = list(tv)[0]
         self.assertEqual(columns.get(ANDROID + "orientation"), "horizontal")
         left, right = list(columns)

@@ -44,6 +44,7 @@ object TrackingJournal {
             known.ids.keys.intersect(actual.ids.keys).none { known.ids[it] != actual.ids[it] })
             known.copy(year = known.year ?: actual.year, ids = actual.ids + known.ids, posterUrl = actual.posterUrl ?: known.posterUrl) else actual
         setKey("$profile/$MEDIA", parentId.toString(), merged)
+        com.lagradost.cloudstream3.ui.catalog.ResumeArtwork.rememberSource(profile,parentId,response)
     }
     @Synchronized fun markResume(profile: String, card: com.lagradost.cloudstream3.utils.DataStoreHelper.ResumeWatchingResult): TrackingEvent? {
         val type = kind(card.type) ?: return null
@@ -54,6 +55,7 @@ object TrackingJournal {
         val event = getKey<TrackingEvent>("$profile/$JOURNAL", key) ?: TrackingEvent(key, known,
             if (type == TrackingKind.MOVIE) null else card.season ?: 1, if (type == TrackingKind.MOVIE) null else card.episode, System.currentTimeMillis())
         setKey("$profile/$JOURNAL", key, event)
+        com.lagradost.cloudstream3.ui.catalog.PersonalLibraryChanges.notifyChanged()
         return event
     }
     @Synchronized fun completed(profile: String, currentEpisode: Any?, crossedThreshold: Boolean) {
@@ -71,9 +73,12 @@ object TrackingJournal {
         val event = TrackingEvent(eventKey, media, episode?.season ?: offline?.season,
             episode?.episode ?: offline?.episode, System.currentTimeMillis())
         setKey(path, eventKey, event)
+        com.lagradost.cloudstream3.ui.catalog.PersonalLibraryChanges.notifyChanged()
     }
     fun events(profile: String): List<TrackingEvent> = getKeys("$profile/$JOURNAL")?.mapNotNull { getKey<TrackingEvent>(it) }
         ?.sortedByDescending { it.watchedAtMs }.orEmpty()
+    fun event(profile: String,id: String): TrackingEvent? = getKey<TrackingEvent>("$profile/$JOURNAL",id)
+    fun isAcknowledged(profile: String,provider: TrackingProvider,event: TrackingEvent): Boolean = getKey<Long>("$profile/$ACK/${provider.id}",event.id)==event.watchedAtMs
     fun pending(profile: String, provider: TrackingProvider): List<TrackingEvent> = events(profile).filter {
         getKey<Long>("$profile/$ACK/${provider.id}", it.id) != it.watchedAtMs
     }

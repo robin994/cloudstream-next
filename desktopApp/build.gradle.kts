@@ -20,6 +20,8 @@ kotlin {
                 exclude(group = "org.jetbrains.compose.material", module = "material")
             }
             implementation(project(":shared"))
+            implementation(project(":core"))
+            implementation(libs.json)
             implementation(project(":library"))
         }
     }

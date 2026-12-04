@@ -16,27 +16,16 @@ interface TrackingProvider {
     fun record(profileId: String, event: TrackingEvent): Boolean
 }
 
-enum class TrackingKind { MOVIE, SHOW, ANIME }
-
-data class TrackingTitle(
-    val title: String,
-    val kind: TrackingKind,
-    val year: Int?,
-    val ids: Map<String, String>,
-    val posterUrl: String? = null,
-)
-
-data class TrackingEvent(
-    val id: String,
-    val media: TrackingTitle,
-    val season: Int?,
-    val episode: Int?,
-    val watchedAtMs: Long,
-)
-
 /** Optional, replaceable title-level preference capability. Null clears a previous opinion. */
 interface TrackingTasteProvider : TrackingProvider {
     fun rate(profileId: String, media: TrackingTitle, liked: Boolean?): Boolean
 }
 
-data class TrackingTaste(val media: TrackingTitle, val liked: Boolean?, val revision: String)
+/** Optional opt-in cross-device progress capability. Implementations keep credentials private. */
+interface PlaybackSyncProvider : TrackingProvider {
+    /** Opaque local authorization binding, stable across token refresh but never across a new login. */
+    fun playbackAccountKey(profileId: String): String?
+    fun playback(profileId: String, accountKey: String, limit: Int): List<PlaybackCheckpoint>
+    fun savePlayback(profileId: String, accountKey: String, checkpoint: PlaybackCheckpoint): Boolean
+    fun removePlayback(profileId: String, accountKey: String, remoteId: String): Boolean
+}

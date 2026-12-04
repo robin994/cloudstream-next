@@ -54,6 +54,7 @@ data class GithubFile(
     val tagName: String,
     /** Unique node id */
     val nodeId: String,
+    val versionCode: Int? = null,
 )
 
 @Immutable
@@ -162,6 +163,7 @@ class GithubViewModel(
     val settings: AppSettings,
     val updater: AppUpdater,
     val repository: GithubRepository,
+    val installedVersionCode: Int? = null,
 ) : ViewModel(), StateContainer<GithubState> by DefaultStateContainer(GithubState()),
     ActionHandler<GithubAction> {
     private val updateDispatcher = SingleActiveQuery(Dispatchers.IO)
@@ -199,6 +201,7 @@ class GithubViewModel(
 
             is GithubAction.Update -> {
                 ioSafe {
+                    updateState { copy(dialog = dialog?.copy(isFromUser = true)) }
                     installUpdate(action.file.downloadUrl, action.file.digest)
                 }
             }
@@ -290,8 +293,12 @@ class GithubViewModel(
             contentType = remoteContentType
         )
 
-        // If on stable, only check that the display name matches
-        if (!prerelease && release.displayName == versionName) {
+        // A rolling release has a fixed tag/name and a monotonically increasing version code.
+        val noUpdate = if (installedVersionCode != null) {
+            val remoteCode = requireNotNull(release.versionCode) { "Missing update version code" }
+            remoteCode <= installedVersionCode
+        } else !prerelease && release.displayName == versionName
+        if (noUpdate) {
             updateState {
                 copy(dialog = baseDialog.copy(state = GithubUpdateDialogState.NoUpdateFound))
             }

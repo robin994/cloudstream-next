@@ -129,4 +129,20 @@
     <string name="next_profile_first">Crea il tuo profilo per iniziare. Lista, cronologia e preferenze saranno personali.</string>
     <string name="next_profile_recover">Recupera profilo precedente</string>
     <string name="next_profile_active">Profilo: %1$s</string>
+    <string name="next_library_favorites">Preferiti</string>
+    <string name="next_library_history">Cronologia visioni</string>
+    <string name="next_library_empty">Nessun contenuto in questa raccolta.</string>
+    <string name="next_library_more">Mostra altri</string>
+    <string name="next_episode_runtime">%1$d min</string>
+    <string name="next_library_other_services">Altre librerie</string>
+    <string name="next_resume_progress">%1$d%% · %2$d min rimanenti</string>
+    <string name="next_resume_coordinates">S%1$d:E%2$d</string>
+    <string name="next_resume_not_started">Da iniziare</string>
+    <string name="next_resume_unknown">Durata non disponibile</string>
+    <string name="next_cloud_enable">Attiva sincronizzazione riproduzione</string>
+    <string name="next_cloud_disable">Disattiva sincronizzazione riproduzione</string>
+    <string name="next_cloud_consent">Sincronizza i nuovi progressi di visione con questo account. Sugli altri dispositivi collega lo stesso account del tracker e attiva questa opzione. La cronologia locale precedente non verrà caricata automaticamente.</string>
+    <string name="next_cloud_percent">%1$d%% · Sincronizzato</string>
+    <string name="next_cloud_remaining">%1$d%% · Circa %2$d min rimanenti · Sincronizzato</string>
+    <string name="next_cloud_remove">Rimuovi da Continua a guardare sui dispositivi collegati</string>
 </resources>

@@ -2,11 +2,14 @@ package com.lagradost.cloudstream3.ui.catalog
 
 import android.content.Context
 import android.graphics.Color
+import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.ClipDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -32,6 +35,8 @@ import androidx.core.view.isVisible
 import androidx.core.view.doOnNextLayout
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.GridLayoutManager
+import android.widget.HorizontalScrollView
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
@@ -45,12 +50,6 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 
-private data class CatalogCard(val entry: CatalogEntry?, val local: SearchResponse? = null, val resume: Boolean = false) {
-    val title get() = entry?.media?.title ?: local?.name.orEmpty()
-    val poster get() = entry?.media?.posterUrl ?: local?.posterUrl
-    val key get() = local?.let { "${it.apiName}:${it.url}:${it.id}" } ?: entry?.media?.let(CatalogIdentity::key).orEmpty()
-}
-
 /** Lightweight native catalogue screen, shared between TV and phone. No vendor-specific API calls. */
 class CatalogPage(
     context: Context,
@@ -61,6 +60,10 @@ class CatalogPage(
     private val open: (CatalogEntry) -> Unit,
     private val openLocal: (SearchResponse, Boolean) -> Unit,
     private val changed: () -> Unit,
+    private val embeddedPersonal: Boolean = false,
+    private val libraryMode: Boolean = false,
+    private val openOtherLibraries: (() -> Unit)? = null,
+    private val openCloudResume: (com.lagradost.cloudstream3.tracking.PlaybackCheckpoint) -> Unit = {},
 ) : ScrollView(context) {
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
     private val body = LinearLayout(context).apply {
@@ -77,9 +80,12 @@ class CatalogPage(
     private var kindFilter: TrackingKind? = null
     private val filterButtons = mutableMapOf<TrackingKind?, TextView>()
     private val sourceLabel = label(12f, sub)
+    private var libraryTab = "all"
+    private var libraryLimit = 36
+    private val libraryButtons = linkedMapOf<String, TextView>()
+    private var libraryMore: TextView? = null
     private val hero = FrameLayout(context)
     private val heroImage = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-    private val heroRank = label(14f, Color.WHITE, true)
     private val heroTitle = label(if (tv) 35f else 25f, Color.WHITE, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     private val heroDescription = label(15f, Color.WHITE).apply { maxLines = if (tv) 3 else 2; ellipsize = TextUtils.TruncateAt.END }
     private val heroOpen = button(R.string.next_catalog_details) { heroItems.getOrNull(heroIndex)?.let(open) }
@@ -111,7 +117,7 @@ class CatalogPage(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         removeCallbacks(heroTimer)
-        if (!discover) postDelayed(heroTimer, 6000L)
+        if (!discover && !embeddedPersonal && !libraryMode) postDelayed(heroTimer, 6000L)
     }
     override fun onDetachedFromWindow() {
         removeCallbacks(heroTimer)
@@ -124,21 +130,39 @@ class CatalogPage(
 
 
     init {
-        id = R.id.next_catalog_page
-        isFillViewport = true
+        id = if (embeddedPersonal) R.id.next_source_personal_shelves else R.id.next_catalog_page
+        isFillViewport = !embeddedPersonal
+        if (embeddedPersonal) { isNestedScrollingEnabled = false; body.setPadding(dp(16), 0, dp(16), 0) }
         isVerticalScrollBarEnabled = false
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         setBackgroundColor(bg)
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titleGroup = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        titleGroup.addView(label(24f, fg, true).apply { setText(if (discover) R.string.next_catalog_discover else R.string.next_tracking_for_you) })
+        titleGroup.addView(label(24f, fg, true).apply { setText(when { libraryMode -> R.string.library; discover -> R.string.next_catalog_discover; else -> R.string.next_tracking_for_you }) })
         titleGroup.addView(sourceLabel)
         top.addView(titleGroup, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(button(R.string.next_tracking_services, manage))
         top.addView(button(R.string.next_catalog_refresh, refresh))
-        body.addView(top)
-        if (discover) {
+        if (libraryMode && openOtherLibraries != null) top.addView(button(R.string.next_library_other_services, openOtherLibraries))
+        if (!embeddedPersonal) body.addView(top)
+        if (libraryMode) {
+            val tabs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((key, title) in listOf("all" to R.string.next_browse_all, "watching" to R.string.type_watching, "completed" to R.string.type_completed,
+                "favorites" to R.string.next_library_favorites, "mine" to R.string.next_catalog_my_list, "onhold" to R.string.type_on_hold,
+                "dropped" to R.string.type_dropped, "history" to R.string.next_library_history, "pending" to R.string.next_catalog_pending)) {
+                val tab = button(title) { libraryTab = key; libraryLimit = 36; render(state) }
+                libraryButtons[key] = tab; tabs.addView(tab)
+            }
+            body.addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(tabs, FrameLayout.LayoutParams(-2,-2)) })
+            rows["library"] = Shelf(R.string.library, false, false, grid = true)
+            rows["library"]?.heading?.visibility = View.GONE
+            libraryMore = button(R.string.next_library_more) { libraryLimit += 36; render(state) }.also { body.addView(it) }
+        } else if (embeddedPersonal) {
+            shelf("mine", R.string.next_catalog_my_list)
+            shelf("pending", R.string.next_catalog_pending)
+            shelf("resume", R.string.next_catalog_continue)
+        } else if (discover) {
             val filter = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for ((type, text) in listOf(null to R.string.next_browse_all, TrackingKind.MOVIE to R.string.movies, TrackingKind.SHOW to R.string.tv_series, TrackingKind.ANIME to R.string.anime)) {
                 val b = button(text) { kindFilter = type; render(state) }
@@ -152,12 +176,12 @@ class CatalogPage(
             shelf("resume", R.string.next_catalog_continue)
             shelf("recommended", R.string.next_catalog_recommended)
         }
-        if (discover) {
+        if (!libraryMode && !embeddedPersonal && discover) {
             shelf("trending", R.string.next_catalog_trending)
             shelf("popular", R.string.next_catalog_popular)
             shelf("upcoming", R.string.next_catalog_upcoming)
             shelf("anticipated", R.string.next_catalog_anticipated)
-        } else {
+        } else if (!libraryMode && !embeddedPersonal) {
             shelf("upcoming", R.string.next_catalog_upcoming)
             shelf("popular", R.string.next_catalog_popular)
         }
@@ -167,6 +191,13 @@ class CatalogPage(
         if (heroItems.isNotEmpty() && HomeContentFocus.request(heroOpen)) return true
         if (rows.values.any { HomeContentFocus.requestFirst(it.recycler) }) return true
         return HomeContentFocus.requestFirst(this)
+    }
+    /** Used only by the source-header vertical traversal. Hidden shelves and empty adapters are skipped. */
+    internal fun requestNextSourceShelf(focused: View?): Boolean {
+        if (!embeddedPersonal || !isShown) return false
+        val shelves = rows.values.toList()
+        val current = if (focused == null) -1 else shelves.indexOfFirst { HomeContentFocus.contains(it.recycler,focused) }
+        return shelves.drop(current+1).any { it.recycler.isShown && it.adapter.itemCount > 0 && HomeContentFocus.requestFirstAttached(it.recycler) }
     }
     private fun label(size: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         textSize = size; setTextColor(color)
@@ -191,7 +222,7 @@ class CatalogPage(
         val caption = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16))
         }
-        caption.addView(heroRank); caption.addView(heroTitle); caption.addView(heroDescription)
+        caption.addView(heroTitle); caption.addView(heroDescription)
         heroControls.addView(heroOpen); heroControls.addView(heroSave); heroControls.addView(heroPrev); heroControls.addView(heroNext)
         caption.addView(heroControls)
         hero.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -211,7 +242,6 @@ class CatalogPage(
         heroEmpty.isVisible = item == null
         heroControls.isVisible = item != null
         heroTitle.isVisible = item != null
-        heroRank.isVisible = item != null
         heroDescription.isVisible = !item?.overview.isNullOrBlank()
         if (item == null) {
             heroImage.loadImage(null as String?)
@@ -219,7 +249,6 @@ class CatalogPage(
             return
         }
         heroImage.loadImage(item.backdropUrl ?: item.media.posterUrl)
-        heroRank.text = context.getString(R.string.next_catalog_hero_rank, heroIndex + 1, heroItems.size)
         heroTitle.text = item.media.title
         heroDescription.text = item.overview
         val profile = DataStoreHelper.currentAccount
@@ -228,12 +257,20 @@ class CatalogPage(
         } else if (CatalogStore.contains(profile, item.media)) R.string.next_catalog_remove else R.string.next_catalog_save)
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
     }
-    private inner class Shelf(title: Int, private val upcoming: Boolean, private val hideWhenEmpty: Boolean) {
+    private inner class Shelf(title: Int, private val upcoming: Boolean, private val hideWhenEmpty: Boolean, private val grid: Boolean = false, private val resumeShelf: Boolean = false) {
         val heading = label(21f, fg, true).apply { setText(title); setPadding(0, dp(18), 0, dp(8)) }
         val empty = label(14f, sub).apply { setPadding(0, dp(6), 0, dp(12)) }
-        val adapter = CardAdapter(upcoming)
+        val adapter = CardAdapter(upcoming, grid, resumeShelf)
         val recycler = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
+            layoutManager = if (grid) GridLayoutManager(context, 1) else LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
+            if (grid) {
+                isNestedScrollingEnabled = false
+                addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+                    val lm = layoutManager as GridLayoutManager
+                    val count = ((right-left)/dp(if (tv) 138 else 125)).coerceAtLeast(1)
+                    if (lm.spanCount != count) lm.spanCount = count
+                }
+            }
             adapter = this@Shelf.adapter
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
@@ -244,12 +281,12 @@ class CatalogPage(
         init {
             if (hideWhenEmpty) { heading.isVisible = false; empty.isVisible = false; recycler.isVisible = false }
             body.addView(heading); body.addView(empty)
-            body.addView(recycler, LinearLayout.LayoutParams(-1, dp(if (tv) 220 else 210)))
+            body.addView(recycler, LinearLayout.LayoutParams(-1, if (grid) -2 else dp(if (resumeShelf) { if (tv) 205 else 187 } else if (tv) 220 else 210)))
         }
         fun bind(items: List<CatalogCard>, message: Int) {
             val populated = items.isNotEmpty()
             val recoverFocus = tv && hideWhenEmpty && !populated && recycler.hasFocus()
-            heading.isVisible = populated || !hideWhenEmpty
+            heading.isVisible = !grid && (populated || !hideWhenEmpty)
             recycler.isVisible = populated
             empty.isVisible = !populated && !hideWhenEmpty
             empty.setText(message)
@@ -261,7 +298,7 @@ class CatalogPage(
         }
     }
     private fun shelf(key: String, title: Int) {
-        rows[key] = Shelf(title, key == "upcoming", key in setOf("mine", "resume", "pending"))
+        rows[key] = Shelf(title, key == "upcoming", key in setOf("mine", "resume", "pending", "recommended"), resumeShelf = key == "resume")
     }
     private fun messageFor(section: CatalogSection): Int = when {
         section in state.loading -> R.string.next_tracking_loading
@@ -274,35 +311,37 @@ class CatalogPage(
         sourceLabel.text = state.providerName?.let { context.getString(R.string.next_catalog_data_from, it) } ?: context.getString(R.string.next_catalog_local_only)
         filterButtons.forEach { (kind, view) -> view.isSelected = kindFilter == kind; view.alpha = if (kindFilter == kind) 1f else .7f }
         fun entries(section: CatalogSection) = state.sections[section].orEmpty().filter { kindFilter == null || it.media.kind == kindFilter }.map { CatalogCard(it) }
+        val personal = PersonalLibrary(state)
+        if (libraryMode) {
+            val tabs = mapOf("watching" to personal.watching, "completed" to personal.completed, "favorites" to personal.favorites,
+                "mine" to personal.mine, "onhold" to personal.onHold, "dropped" to personal.dropped, "history" to personal.history, "pending" to personal.pending)
+            val all = personal.unique(tabs.values.flatten())
+            val items = if (libraryTab == "all") all else tabs[libraryTab].orEmpty()
+            libraryButtons.forEach { (key, button) ->
+                button.isSelected = key == libraryTab; button.alpha = if (key == libraryTab) 1f else .65f
+            }
+            rows["library"]?.bind(items.take(libraryLimit), R.string.next_library_empty)
+            libraryMore?.isVisible = items.size > libraryLimit
+            return
+        }
         if (!discover) {
-            val nextHero = state.sections[CatalogSection.TRENDING].orEmpty().take(10)
-            val oldKey = heroItems.getOrNull(heroIndex)?.media?.let(CatalogIdentity::key)
-            if (heroProfile != state.profile || heroItems != nextHero) {
-                heroProfile = state.profile; heroItems = nextHero
-                heroIndex = nextHero.indexOfFirst { CatalogIdentity.key(it.media) == oldKey }.coerceAtLeast(0)
+            if (!embeddedPersonal) {
+                val nextHero = state.sections[CatalogSection.TRENDING].orEmpty().take(10)
+                val oldKey = heroItems.getOrNull(heroIndex)?.media?.let(CatalogIdentity::key)
+                if (heroProfile != state.profile || heroItems != nextHero) {
+                    heroProfile = state.profile; heroItems = nextHero
+                    heroIndex = nextHero.indexOfFirst { CatalogIdentity.key(it.media) == oldKey }.coerceAtLeast(0)
+                }
                 renderHero()
-            } else if (nextHero.isEmpty()) renderHero()
-            val remote = state.sections[CatalogSection.WATCHLIST].orEmpty()
-            val catalog = state.sections.values.flatten()
-            val mine = mutableListOf<CatalogCard>()
-            fun add(card: CatalogCard) {
-                val media = card.entry?.media ?: card.local?.let(CatalogIdentity::from)
-                if (media == null || mine.none { previous ->
-                        val other = previous.entry?.media ?: previous.local?.let(CatalogIdentity::from)
-                        other != null && CatalogIdentity.same(media, other)
-                    }) mine.add(card)
             }
-            state.saved.forEach { title ->
-                val entry = catalog.firstOrNull { CatalogIdentity.same(it.media, title) } ?: CatalogEntry(title, null, null, null, null)
-                add(CatalogCard(entry))
-            }
-            state.bookmarks.filterNot { card -> CatalogIdentity.from(card)?.let { CatalogStore.isPending(state.profile, it) } == true }.forEach { add(CatalogCard(null, it)) }
-            remote.filterNot { CatalogStore.isPending(state.profile, it.media) }.forEach { add(CatalogCard(it)) }
-            rows["mine"]?.bind(mine, R.string.next_catalog_list_empty)
-            val pending = CatalogStore.pending(state.profile).map { title -> CatalogCard(catalog.firstOrNull { CatalogIdentity.same(it.media, title) } ?: CatalogEntry(title, null, null, null, null)) }
-            rows["pending"]?.bind(pending, R.string.next_catalog_no_titles)
-            rows["resume"]?.bind(state.resume.map { CatalogCard(null, it, true) }, R.string.next_catalog_resume_empty)
+            rows["mine"]?.bind(personal.mine, R.string.next_catalog_list_empty)
+            rows["pending"]?.bind(personal.pending, R.string.next_catalog_no_titles)
+            rows["resume"]?.bind(personal.resume, R.string.next_catalog_resume_empty)
             rows["recommended"]?.bind(entries(CatalogSection.RECOMMENDED), messageFor(CatalogSection.RECOMMENDED))
+            if (embeddedPersonal) {
+                isVisible = personal.mine.isNotEmpty() || personal.pending.isNotEmpty() || personal.resume.isNotEmpty()
+                return
+            }
         }
         rows["trending"]?.bind(entries(CatalogSection.TRENDING), messageFor(CatalogSection.TRENDING))
         rows["upcoming"]?.bind(entries(CatalogSection.UPCOMING), messageFor(CatalogSection.UPCOMING))
@@ -352,6 +391,13 @@ class CatalogPage(
                         }
                     }
                 }
+                val media = TrackingJournal.media(profile,card.parentId) ?: CatalogIdentity.from(card)
+                if (media != null) {
+                    val cloud = com.lagradost.cloudstream3.tracking.PlaybackSync.snapshot(profile).firstOrNull { point ->
+                        com.lagradost.cloudstream3.tracking.PlaybackMatch.sameMedia(point.media,media) && (media.kind == TrackingKind.MOVIE || (point.season == card.season && point.episode == card.episode))
+                    }
+                    if (cloud != null) com.lagradost.cloudstream3.tracking.PlaybackSync.dismiss(profile,cloud)
+                }
                 DataStoreHelper.removeLastWatched(card.parentId)
                 changed()
                 true
@@ -359,7 +405,7 @@ class CatalogPage(
             show()
         }
     }
-    private inner class CardAdapter(private val upcoming: Boolean) : ListAdapter<CatalogCard, CardHolder>(object : DiffUtil.ItemCallback<CatalogCard>() {
+    private inner class CardAdapter(private val upcoming: Boolean, private val grid: Boolean = false, private val resumeShelf: Boolean = false) : ListAdapter<CatalogCard, CardHolder>(object : DiffUtil.ItemCallback<CatalogCard>() {
         override fun areItemsTheSame(a: CatalogCard, b: CatalogCard) = a.key == b.key
         override fun areContentsTheSame(a: CatalogCard, b: CatalogCard) = a == b
     }) {
@@ -367,7 +413,8 @@ class CatalogPage(
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true
                 setPadding(dp(3), dp(3), dp(3), dp(3))
-                layoutParams = RecyclerView.LayoutParams(dp(if (tv) 127 else 116), -1).apply { marginEnd = dp(7) }
+                val width = if (grid) -1 else if (resumeShelf) dp(if (tv) 232 else 200) else dp(if (tv) 127 else 116)
+                layoutParams = RecyclerView.LayoutParams(width, if (grid) dp(if (tv) 242 else 234) else -1).apply { marginEnd = dp(7) }
                 foreground = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.drawable.outline_drawable_less)
             }
             val image = ImageView(context).apply {
@@ -375,34 +422,104 @@ class CatalogPage(
                 background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(8).toFloat() }
                 clipToOutline = true
             }
-            root.addView(image, LinearLayout.LayoutParams(-1, dp(if (tv) 158 else 150)))
-            val title = label(13f, fg, true).apply { maxLines = 2; minLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0) }
+            root.addView(image, LinearLayout.LayoutParams(-1, dp(if (resumeShelf) { if (tv) 127 else 109 } else if (tv) 158 else 150)))
+            // High-contrast progress directly underneath the thumbnail, not below the small print.
+            val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; isIndeterminate = false
+                fun track(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(2).toFloat() }
+                progressDrawable = LayerDrawable(arrayOf(track(0xff565656.toInt()), ClipDrawable(track(0xffe50914.toInt()),Gravity.LEFT,ClipDrawable.HORIZONTAL))).apply {
+                    setId(0,android.R.id.background); setId(1,android.R.id.progress)
+                }
+                progressTintList = ColorStateList.valueOf(0xffe50914.toInt())
+                progressBackgroundTintList = ColorStateList.valueOf(0xff565656.toInt())
+                minimumHeight = 0
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                isVisible = false
+            }
+            root.addView(progress, LinearLayout.LayoutParams(-1, dp(5)).apply { topMargin = dp(3) })
+            val title = label(13f, fg, true).apply { maxLines = 2; minLines = if (resumeShelf) 1 else 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0) }
             root.addView(title)
             val info = label(11f, sub).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
             root.addView(info)
-            val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-            root.addView(progress, LinearLayout.LayoutParams(-1, dp(3)))
-            return CardHolder(root, image, title, info, progress)
+            val remaining = label(11f, sub).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; isVisible = false }
+            root.addView(remaining)
+            return CardHolder(root, image, title, info, progress, remaining)
+        }
+        private fun bindArtwork(holder: CardHolder, card: CatalogCard) {
+            val images = if (card.resume) {
+                // On the mixed Library grid prefer portrait art to preserve the grid's poster format.
+                if (resumeShelf) card.resumeImages else card.resumeImages.sortedBy { it.landscape }
+            } else ResumeArtwork.candidates(listOf(ResumeArtwork.image(card.poster,false,card.local?.posterHeaders)))
+            val signature = Triple(card.key,images,card.poster)
+            if (holder.artworkSignature == signature) return
+            holder.artworkSignature = signature
+            val epoch = ++holder.artworkEpoch
+            holder.image.loadImage(null as String?)
+            holder.image.setImageDrawable(null)
+            fun next(index: Int) {
+                if (holder.artworkEpoch != epoch) return
+                val image = images.getOrNull(index) ?: return
+                holder.image.scaleType = if (resumeShelf != image.landscape) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+                holder.image.loadImage(image.url,image.headers) {
+                    listener(onError = { _, _ -> holder.image.post { next(index+1) } })
+                }
+            }
+            if (images.isEmpty() && !card.resume) {
+                // Preserve upstream handling of non-HTTP custom image formats for normal cards.
+                holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
+                holder.image.loadImage(card.poster,card.local?.posterHeaders)
+            } else next(0)
         }
         override fun onBindViewHolder(holder: CardHolder, position: Int) {
             val card = getItem(position)
-            holder.image.loadImage(card.poster, card.local?.posterHeaders)
+            bindArtwork(holder,card)
             holder.title.text = card.title
-            holder.info.text = card.entry?.releaseLabel ?: card.entry?.media?.year?.toString() ?: card.local?.apiName.orEmpty()
-            val resume = card.local as? DataStoreHelper.ResumeWatchingResult
-            holder.progress.isVisible = card.resume && resume?.watchPos?.duration?.let { it > 0 } == true
-            if (holder.progress.isVisible) resume?.watchPos?.let { holder.progress.progress = (it.position * 100L / it.duration).coerceIn(0, 100).toInt() }
-            holder.itemView.contentDescription = card.title + " · " + holder.info.text
+            val resume = (card.local as? DataStoreHelper.ResumeWatchingResult)?.takeIf { card.resume }
+            val cloud = card.cloud
+            val coordinates = (cloud?.episode ?: resume?.episode)?.takeIf { it > 0 }?.let { number ->
+                (cloud?.season ?: resume?.season)?.let { season -> context.getString(R.string.next_resume_coordinates,season,number) } ?: context.getString(R.string.next_catalog_episode_number,number)
+            }
+            holder.info.text = coordinates ?: card.entry?.releaseLabel ?: card.entry?.media?.year?.toString() ?: card.local?.apiName.orEmpty()
+            val cloudDuration = cloud?.durationMs
+            val progress = if (cloud != null && cloudDuration != null) ResumeProgress.from((cloudDuration*cloud.percent/100).toLong(),cloudDuration) else ResumeProgress.from(resume?.watchPos?.position,resume?.watchPos?.duration)
+            holder.progress.isVisible = resume != null || cloud != null
+            holder.progress.progress = progress?.percent ?: cloud?.percent?.toInt() ?: 0
+            holder.remaining.isVisible = holder.progress.isVisible
+            holder.remaining.text = when {
+                cloud != null && cloudDuration == null -> context.getString(R.string.next_cloud_percent,cloud.percent.toInt())
+                cloud != null && progress != null -> context.getString(R.string.next_cloud_remaining,progress.percent,progress.remainingMinutes)
+                progress != null -> context.getString(R.string.next_resume_progress,progress.percent,progress.remainingMinutes)
+                resume?.watchPos == null -> context.getString(R.string.next_resume_not_started)
+                else -> context.getString(R.string.next_resume_unknown)
+            }
+            holder.itemView.contentDescription = listOf(card.title,holder.info.text.toString(),holder.remaining.text.toString().takeIf { holder.remaining.isVisible }).filterNotNull().joinToString(" · ")
             holder.itemView.setOnClickListener {
-                card.local?.let { openLocal(it, card.resume) } ?: card.entry?.let(open)
+                if (cloud != null) openCloudResume(cloud) else card.local?.let { openLocal(it, card.resume) } ?: card.entry?.let(open)
             }
             holder.itemView.setOnLongClickListener {
-                val resume = card.local as? DataStoreHelper.ResumeWatchingResult
-                if (card.resume && resume != null) { resumeOptions(holder.itemView, resume); true }
-                else card.entry?.let { options(it, upcoming); true } ?: false
+                if (cloud != null) {
+                    AlertDialog.Builder(context).setTitle(card.title).setItems(arrayOf(context.getString(R.string.next_cloud_remove))) { _, _ ->
+                        if (DataStoreHelper.currentAccount == state.profile) {
+                            com.lagradost.cloudstream3.tracking.PlaybackSync.dismiss(state.profile,cloud)
+                            changed()
+                        }
+                    }.setNegativeButton(android.R.string.cancel,null).show(); true
+                } else if (resume != null) { resumeOptions(holder.itemView, resume); true }
+                else (card.entry ?: card.media(state.profile)?.let { CatalogEntry(it, null, null, null, null) })?.let { options(it, upcoming); true } ?: false
             }
         }
-        override fun onViewRecycled(holder: CardHolder) { holder.image.loadImage(null as String?); super.onViewRecycled(holder) }
+        override fun onViewRecycled(holder: CardHolder) {
+            holder.artworkEpoch++
+            holder.artworkSignature = null
+            holder.image.loadImage(null as String?)
+            holder.image.setImageDrawable(null)
+            holder.progress.progress = 0; holder.progress.isVisible = false
+            holder.remaining.isVisible = false
+            super.onViewRecycled(holder)
+        }
     }
-    private class CardHolder(root: View, val image: ImageView, val title: TextView, val info: TextView, val progress: ProgressBar) : RecyclerView.ViewHolder(root)
+    private class CardHolder(root: View, val image: ImageView, val title: TextView, val info: TextView, val progress: ProgressBar, val remaining: TextView) : RecyclerView.ViewHolder(root) {
+        var artworkEpoch = 0L
+        var artworkSignature: Triple<String,List<ResumeImage>,String?>? = null
+    }
 }

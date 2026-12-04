@@ -115,6 +115,14 @@ data class VideoState(
         }.also { value -> sortedLinks[qualityProfile] = value }
     }
 
+    /** Automatic playback is resolution-first; configured source priority breaks ties.
+     * Keep hidden links and already failed mirrors out of automatic playback, but leave the
+     * user's manually selectable link list and quality profiles unchanged. */
+    fun automaticLinks(qualityProfile: Int): List<DisplayLink> = sortLinks(qualityProfile)
+        .filter { it.shouldUseLink && !hasLinkErrored(it.link) }
+        .sortedWith(compareByDescending<DisplayLink> { PlaybackQualityPolicy.rank(it.link.first?.quality) }
+            .thenByDescending { it.priority })
+
     @Contract(pure = true)
     fun add(item: SubtitleData): VideoState = copy(subtitles = subtitles.add(item))
 

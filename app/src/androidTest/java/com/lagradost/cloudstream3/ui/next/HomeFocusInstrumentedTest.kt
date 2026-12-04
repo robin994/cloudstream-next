@@ -55,4 +55,61 @@ class HomeFocusInstrumentedTest {
             }
         }
     }
+    @Test fun sourceBannerDownEntersPersonalShelfThenProviderRowsWithoutWrapping() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                val nav = NextNavigationBar(activity).apply { setPersonalHome(false) }
+                root.addView(nav, LinearLayout.LayoutParams(-1,-2))
+                val master = androidx.recyclerview.widget.RecyclerView(activity).apply {
+                    id = R.id.home_master_recycler
+                    layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity)
+                }
+                root.addView(master, LinearLayout.LayoutParams(-1,0,1f))
+                fun card(id: Int) = TextView(activity).apply { this.id=id; text="Fixture"; isFocusableInTouchMode=true; isClickable=true }
+                val banner=card(R.id.home_preview_info_btt)
+                val personal=com.lagradost.cloudstream3.ui.catalog.CatalogPage(activity,false,true,{},{},{},{ _,_ -> },{},embeddedPersonal=true)
+                val resume=com.lagradost.cloudstream3.utils.DataStoreHelper.ResumeWatchingResult("Fixture show","https://fixture.invalid/show","fixture",com.lagradost.cloudstream3.TvType.TvSeries,null,null,11,42,1,1,false)
+                personal.render(com.lagradost.cloudstream3.ui.catalog.CatalogState(profile="focus-fixture",resume=listOf(resume)))
+                val header=LinearLayout(activity).apply {
+                    orientation=LinearLayout.VERTICAL; id=R.id.home_header
+                    addView(banner,LinearLayout.LayoutParams(-1,100))
+                    addView(personal,LinearLayout.LayoutParams(-1,-2))
+                }
+                val providerCard=card(View.generateViewId())
+                val providerRow=LinearLayout(activity).apply {
+                    id=R.id.home_child_recyclerview
+                    addView(providerCard,LinearLayout.LayoutParams(200,100))
+                }
+                master.adapter=object: androidx.recyclerview.widget.RecyclerView.Adapter<androidx.recyclerview.widget.RecyclerView.ViewHolder>() {
+                    override fun getItemCount()=2
+                    override fun getItemViewType(position:Int)=position
+                    override fun onCreateViewHolder(parent:android.view.ViewGroup,viewType:Int):androidx.recyclerview.widget.RecyclerView.ViewHolder {
+                        val child=if(viewType==0)header else providerRow
+                        child.layoutParams=androidx.recyclerview.widget.RecyclerView.LayoutParams(-1,-2)
+                        return object:androidx.recyclerview.widget.RecyclerView.ViewHolder(child){}
+                    }
+                    override fun onBindViewHolder(holder:androidx.recyclerview.widget.RecyclerView.ViewHolder,position:Int){}
+                }
+                activity.addContentView(root,FrameLayout.LayoutParams(-1,-1))
+                try {
+                    val w=activity.window.decorView.width;val h=activity.window.decorView.height
+                    root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));root.layout(0,0,w,h)
+                    val lower=nav.findViewById<View>(R.id.next_browse_sources).apply { isFocusableInTouchMode=true }
+                    assertTrue(banner.requestFocus())
+                    assertTrue(nav.handleHomeContentDown(banner,root))
+                    val focus=root.findFocus()
+                    assertTrue("Focus enters personal shelf",HomeContentFocus.contains(personal,focus))
+                    assertTrue(nav.handleHomeContentDown(focus,root))
+                    assertTrue(providerCard.hasFocus())
+                    assertTrue(nav.handleHomeContentDown(providerCard,root))
+                    assertTrue(providerCard.hasFocus());assertFalse(lower.hasFocus())
+                    personal.render(com.lagradost.cloudstream3.ui.catalog.CatalogState(profile="focus-fixture"))
+                    root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));root.layout(0,0,w,h)
+                    assertTrue(banner.requestFocus());assertTrue(nav.handleHomeContentDown(banner,root));assertTrue(providerCard.hasFocus())
+                } finally { (root.parent as? android.view.ViewGroup)?.removeView(root) }
+            }
+        }
+    }
+
 }

@@ -2,12 +2,15 @@ package dev.cloudstream.next.trakt;
 
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
 import com.lagradost.cloudstream3.tracking.CatalogInfo;
+import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
 import com.lagradost.cloudstream3.TrailerData;
 import java.util.Collections;
 import java.net.URLEncoder;
 import com.lagradost.cloudstream3.tracking.CatalogEpisode;
+import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata;
 import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
+import com.lagradost.cloudstream3.tracking.PlaybackCheckpoint;
 import com.lagradost.cloudstream3.tracking.TrackingKind;
 import com.lagradost.cloudstream3.tracking.TrackingTitle;
 import org.json.JSONArray;
@@ -28,6 +31,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 
 /** Trakt-specific HTTP and JSON implementation. All other app code sees neutral tracking DTOs. */
 final class TraktApi {
@@ -37,15 +43,20 @@ final class TraktApi {
         final int code;
         final String body;
         final long retryAfter;
-        Reply(int code, String body, long retryAfter) { this.code = code; this.body = body; this.retryAfter = retryAfter; }
+        final int pages;
+        Reply(int code, String body, long retryAfter) { this(code,body,retryAfter,-1); }
+        Reply(int code, String body, long retryAfter, int pages) { this.code = code; this.body = body; this.retryAfter = retryAfter; this.pages=pages; }
         JSONObject object() throws Exception { return new JSONObject(body); }
         JSONArray array() throws Exception { return new JSONArray(body); }
         Reply success() { if (code < 200 || code >= 300) throw new IllegalStateException("Trakt HTTP " + code); return this; }
     }
     interface Transport { Reply call(boolean auth, String path, String clientId, String token, JSONObject data) throws Exception; }
+    interface DeleteTransport { Reply call(String path,String clientId,String token)throws Exception; }
     private final Transport transport;
-    TraktApi() { this(TraktApi::http); }
-    TraktApi(Transport transport) { this.transport = transport; }
+    private final DeleteTransport deleteTransport;
+    TraktApi() { this(TraktApi::http,(path,client,token)->http(false,path,client,token,null,"DELETE")); }
+    TraktApi(Transport transport) { this(transport,(path,client,token)->{throw new IllegalStateException("No test delete transport");}); }
+    TraktApi(Transport transport,DeleteTransport deleteTransport) { this.transport=transport;this.deleteTransport=deleteTransport; }
     Reply auth(String path, String clientId, JSONObject data) throws Exception { return transport.call(true, path, clientId, null, data); }
     private volatile long retryUntil;
     private Reply api(String path, String clientId, String token, JSONObject data) throws Exception {
@@ -55,10 +66,14 @@ final class TraktApi {
         return reply.success();
     }
     private static Reply http(boolean auth, String path, String clientId, String token, JSONObject data) throws Exception {
+        return http(auth,path,clientId,token,data,data==null?"GET":"POST");
+    }
+    private static Reply http(boolean auth, String path, String clientId, String token, JSONObject data,String method) throws Exception {
         if (!path.startsWith("/") || path.startsWith("//")) throw new IllegalArgumentException("Invalid API path");
         HttpURLConnection conn = (HttpURLConnection)new URL((auth ? AUTH : API) + path).openConnection();
         try {
             conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod(method);
             conn.setConnectTimeout(12000); conn.setReadTimeout(18000);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Content-Type", "application/json");
@@ -80,7 +95,8 @@ final class TraktApi {
                 byte[] buf = new byte[8192]; int n;
                 while ((n = in.read(buf)) != -1) { if (result.size() + n > 4_000_000) throw new IllegalStateException("Response too large"); result.write(buf, 0, n); }
             }
-            return new Reply(code, new String(result.toByteArray(), StandardCharsets.UTF_8), retry);
+            int pages=-1;try{pages=Integer.parseInt(conn.getHeaderField("X-Pagination-Page-Count"));}catch(Exception ignored){}
+            return new Reply(code, new String(result.toByteArray(), StandardCharsets.UTF_8), retry,pages);
         } finally { conn.disconnect(); }
     }
     private static TrackingTitle title(JSONObject data, TrackingKind kind) {
@@ -112,16 +128,20 @@ final class TraktApi {
         final String query = "?limit=" + n + "&extended=full";
         if (section == CatalogSection.UPCOMING) return calendar(client, token, n);
         if (section == CatalogSection.WATCHLIST) {
+            int maximum=Math.max(1,Math.min(250,limit));
             List<CatalogEntry> entries = new ArrayList<>();
-            JSONArray rows = api("/sync/watchlist" + query, client, token, null).array();
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject row = rows.optJSONObject(i);
-                if (row == null) continue;
-                JSONObject movie = row.optJSONObject("movie"), show = row.optJSONObject("show");
-                CatalogEntry entry = movie != null ? entry(movie, TrackingKind.MOVIE, null, null) : entry(show, TrackingKind.SHOW, null, null);
-                if (entry != null) entries.add(entry);
+            for(int page=1;page<=10 && entries.size()<maximum;page++) {
+                Reply response=api("/sync/watchlist?extended=full&limit=50&page="+page,client,token,null);
+                JSONArray rows=response.array();
+                for(int i=0;i<rows.length()&&entries.size()<maximum;i++) {
+                    JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                    JSONObject movie=row.optJSONObject("movie"),show=row.optJSONObject("show");
+                    CatalogEntry item=movie!=null?entry(movie,TrackingKind.MOVIE,null,null):entry(show,TrackingKind.SHOW,null,null);
+                    if(item!=null)entries.add(item);
+                }
+                if(rows.length()==0 || (response.pages>0&&page>=response.pages) || (response.pages<0&&rows.length()<50))break;
             }
-            return unique(entries, n);
+            return unique(entries,maximum);
         }
         String movies, shows;
         switch (section) {
@@ -232,9 +252,69 @@ final class TraktApi {
         JSONObject summary=api(path+"?extended=full",client,token,null).object();
         return trailerReferences(videos,Locale.getDefault().getLanguage(),text(summary,"trailer"));
     }
+    private static String normalized(String value) {
+        return java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFKD).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+    }
+    private static boolean sameShow(TrackingTitle expected,TrackingTitle found,boolean requireId) {
+        if(found==null || found.getKind()==TrackingKind.MOVIE)return false;
+        boolean shared=false;
+        for(Map.Entry<String,String> id:expected.getIds().entrySet()) {
+            String other=found.getIds().get(id.getKey());
+            if(other!=null&&!other.isEmpty()){if(!other.equals(id.getValue()))return false;shared=true;}
+        }
+        if(expected.getYear()!=null && found.getYear()!=null && !expected.getYear().equals(found.getYear()))return false;
+        if(shared)return true;
+        return !requireId && expected.getYear()!=null && expected.getYear().equals(found.getYear()) && normalized(expected.getTitle()).equals(normalized(found.getTitle()));
+    }
+    private String showId(String client,String token,TrackingTitle target)throws Exception {
+        if(target.getKind()==TrackingKind.MOVIE)return null;
+        String id=target.getIds().get("trakt");if(id!=null&&id.matches("[0-9]+"))return id;
+        for(String kind:new String[]{"imdb","tmdb","tvdb"}) {
+            String external=target.getIds().get(kind);if(external==null || !external.matches("(?:tt)?[0-9]+"))continue;
+            JSONArray rows=api("/search/"+kind+"/"+external+"?type=show",client,token,null).array();
+            Set<String> matches=new LinkedHashSet<>();
+            for(int i=0;i<rows.length();i++) {
+                JSONObject row=rows.optJSONObject(i);TrackingTitle found=row==null?null:title(row.optJSONObject("show"),TrackingKind.SHOW);
+                if(sameShow(target,found,true)){String match=found.getIds().get("trakt");if(match!=null&&match.matches("[0-9]+"))matches.add(match);}
+            }
+            if(matches.size()==1)return matches.iterator().next();
+            if(matches.size()>1)return null;
+        }
+        if(target.getYear()==null)return null;
+        Set<String> matches=new LinkedHashSet<>();
+        for(CatalogEntry row:search(client,token,target.getTitle(),30)) {
+            TrackingTitle found=row.getMedia();
+            if(sameShow(target,found,false)){String match=found.getIds().get("trakt");if(match!=null&&match.matches("[0-9]+"))matches.add(match);}
+        }
+        return matches.size()==1?matches.iterator().next():null;
+    }
+    static List<CatalogEpisodeMetadata> readEpisodeMetadata(JSONArray rows,int season,String language) {
+        List<CatalogEpisodeMetadata> result=new ArrayList<>();
+        Set<Integer> seen=new HashSet<>();
+        for(int i=0;i<rows.length()&&result.size()<3000;i++) {
+            JSONObject row=rows.optJSONObject(i);if(row==null || row.optInt("season",-1)!=season)continue;
+            int number=row.optInt("number",0);if(number<1||!seen.add(number))continue;
+            String name=text(row,"title"),overview=text(row,"overview");
+            JSONArray translations=row.optJSONArray("translations");
+            if(translations!=null)for(int j=0;j<translations.length();j++) {
+                JSONObject t=translations.optJSONObject(j);if(t==null || !language.equalsIgnoreCase(t.optString("language")))continue;
+                String translated=text(t,"title"), description=text(t,"overview");
+                if(translated!=null)name=translated;if(description!=null)overview=description;break;
+            }
+            int duration=row.optInt("runtime",0);double rating=row.optDouble("rating",0);long aired=parseTime(row.optString("first_aired",""));
+            result.add(new CatalogEpisodeMetadata(season,number,name,overview,image(row,"screenshot"),duration>0?duration:null,rating>0&&rating<=10?rating:null,aired>0?aired:null));
+        }
+        return result;
+    }
+    List<CatalogEpisodeMetadata> episodeMetadata(String client,String token,TrackingTitle target,int season,String language)throws Exception {
+        String id=showId(client,token,target);if(id==null||season<0)return new ArrayList<>();
+        String lang=language!=null&&language.matches("[a-z]{2}")?language:"en";
+        String path="/shows/"+id+"/seasons/"+season+"?extended=full&translations="+lang;
+        return readEpisodeMetadata(api(path,client,token,null).array(),season,lang);
+    }
     List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
-        String id=title.getIds().get("trakt");
-        if(id==null || !id.matches("[0-9]+"))return new ArrayList<>();
+        String id=showId(client,token,title);
+        if(id==null)return new ArrayList<>();
         JSONArray seasons=api("/shows/"+id+"/seasons?extended=episodes",client,token,null).array();
         List<CatalogEpisode> result=new ArrayList<>();
         for(int i=0;i<seasons.length();i++) {
@@ -336,21 +416,150 @@ final class TraktApi {
     }
 
     List<TrackingEvent> history(String client, String token, int limit) throws Exception {
-        JSONArray list = api("/sync/history?limit="+Math.max(1,Math.min(50,limit)),client,token,null).array();
+        int maximum=Math.max(1,Math.min(250,limit));
         List<TrackingEvent> result=new ArrayList<>();
-        for(int i=0;i<list.length();i++) {
-            JSONObject row=list.optJSONObject(i); if(row==null)continue;
-            boolean movie="movie".equals(row.optString("type"));
-            TrackingTitle media=title(row.optJSONObject(movie?"movie":"show"),movie?TrackingKind.MOVIE:TrackingKind.SHOW);
-            if(media==null)continue;
-            JSONObject ep=row.optJSONObject("episode");
-            long time=parseTime(row.optString("watched_at")); if(time<=0)continue;
-            result.add(new TrackingEvent(row.optString("id"),media,ep==null?null:ep.optInt("season"),ep==null?null:ep.optInt("number"),time));
+        for(int page=1;page<=10&&result.size()<maximum;page++) {
+            Reply response=api("/sync/history?limit=50&extended=full&page="+page,client,token,null);
+            JSONArray list=response.array();
+            for(int i=0;i<list.length()&&result.size()<maximum;i++) {
+                JSONObject row=list.optJSONObject(i);if(row==null)continue;
+                boolean movie="movie".equals(row.optString("type"));
+                if(!movie&&!"episode".equals(row.optString("type")))continue;
+                CatalogEntry item=entry(row.optJSONObject(movie?"movie":"show"),movie?TrackingKind.MOVIE:TrackingKind.SHOW,null,null);
+                if(item==null)continue;
+                JSONObject ep=row.optJSONObject("episode");long time=parseTime(row.optString("watched_at"));if(time<=0)continue;
+                result.add(new TrackingEvent(row.optString("id"),item.getMedia(),ep==null?null:ep.optInt("season"),ep==null?null:ep.optInt("number"),time));
+            }
+            if(list.length()==0||(response.pages>0&&page>=response.pages)||(response.pages<0&&list.length()<50))break;
         }
         return result;
     }
+    private List<JSONObject> collectionPages(String client,String token,String path,int limit)throws Exception {
+        List<JSONObject> result=new ArrayList<>();int maximum=Math.max(1,Math.min(1000,limit));
+        for(int page=1;page<=20&&result.size()<maximum;page++) {
+            Reply reply=api(path+(path.contains("?")?"&":"?")+"limit=50&page="+page,client,token,null);
+            JSONArray rows=reply.array();for(int i=0;i<rows.length()&&result.size()<maximum;i++){JSONObject row=rows.optJSONObject(i);if(row!=null)result.add(row);}
+            if(rows.length()==0 || (reply.pages>0&&page>=reply.pages) || (reply.pages<0&&rows.length()<50))break;
+        }
+        return result;
+    }
+    /** Count distinct ordinary watched episodes, not plays, respecting the rewatch reset. */
+    static int watchedEpisodes(JSONObject row) {
+        JSONArray seasons=row.optJSONArray("seasons");if(seasons==null)return -1;
+        long reset=parseTime(row.optString("reset_at",""));Set<String> seen=new HashSet<>();
+        for(int i=0;i<seasons.length();i++) {
+            JSONObject season=seasons.optJSONObject(i);if(season==null||season.optInt("number",0)<=0)continue;
+            JSONArray episodes=season.optJSONArray("episodes");if(episodes==null)continue;
+            for(int j=0;j<episodes.length();j++) {
+                JSONObject ep=episodes.optJSONObject(j);if(ep==null||ep.optInt("number",0)<1||ep.optInt("plays",0)<=0)continue;
+                if(reset>0&&parseTime(ep.optString("last_watched_at",""))<reset)continue;
+                seen.add(season.optInt("number")+":"+ep.optInt("number"));
+            }
+        }
+        return seen.size();
+    }
+    CatalogLibrarySnapshot librarySnapshot(String client,String token,int limit)throws Exception {
+        List<TrackingTitle> watching=new ArrayList<>(),completed=new ArrayList<>(),favorites=new ArrayList<>();
+        // Independent reads. An optional favorites endpoint error must not discard local history.
+        try {
+            for(JSONObject row:collectionPages(client,token,"/sync/watched/movies?extended=full",limit)) {
+                CatalogEntry item=entry(row.optJSONObject("movie"),TrackingKind.MOVIE,null,null);
+                if(item!=null&&row.optInt("plays",0)>0)completed.add(item.getMedia());
+            }
+        } catch(Exception ignored) {}
+        try {
+            for(JSONObject row:collectionPages(client,token,"/sync/watched/shows?extended=full,progress",limit)) {
+                JSONObject show=row.optJSONObject("show");CatalogEntry item=entry(show,TrackingKind.SHOW,null,null);if(item==null)continue;
+                int watched=watchedEpisodes(row),aired=show.optInt("aired_episodes",0);
+                if(watched==0)continue;
+                if(aired>0&&watched>=aired)completed.add(item.getMedia());
+                else if(watched>0||row.optInt("plays",0)>0||text(row,"last_watched_at")!=null)watching.add(item.getMedia());
+            }
+        } catch(Exception ignored) {}
+        try {
+            for(JSONObject row:collectionPages(client,token,"/sync/favorites?extended=full",limit)) {
+                JSONObject movie=row.optJSONObject("movie"),show=row.optJSONObject("show");
+                CatalogEntry item=movie!=null?entry(movie,TrackingKind.MOVIE,null,null):entry(show,TrackingKind.SHOW,null,null);
+                if(item!=null)favorites.add(item.getMedia());
+            }
+        } catch(Exception ignored) {}
+        return new CatalogLibrarySnapshot(watching,completed,favorites);
+    }
     private static SimpleDateFormat dateFormat(String pattern){ SimpleDateFormat f=new SimpleDateFormat(pattern,Locale.US);f.setTimeZone(TimeZone.getTimeZone("UTC"));f.setLenient(false);return f; }
     static long parseTime(String value){ for(String p:new String[]{"yyyy-MM-dd'T'HH:mm:ss.SSS'Z'","yyyy-MM-dd'T'HH:mm:ss'Z'"})try{return dateFormat(p).parse(value).getTime();}catch(Exception ignored){}return 0; }
+    static List<PlaybackCheckpoint> readPlayback(JSONArray rows,int limit) {
+        List<PlaybackCheckpoint> result=new ArrayList<>();
+        for(int i=0;i<rows.length()&&result.size()<limit;i++) {
+            JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+            boolean movie="movie".equals(row.optString("type"));if(!movie&&!"episode".equals(row.optString("type")))continue;
+            double progress=row.optDouble("progress",-1);long at=parseTime(row.optString("paused_at",""));
+            String id=row.optString("id","");if(!id.matches("[0-9]+")||!Double.isFinite(progress)||progress<1||progress>=100||at<=0)continue;
+            JSONObject item=row.optJSONObject(movie?"movie":"show"),ep=row.optJSONObject("episode");
+            CatalogEntry art=entry(item,movie?TrackingKind.MOVIE:TrackingKind.SHOW,null,null);if(art==null||art.getMedia().getIds().isEmpty())continue;
+            Integer season=movie?null:ep==null?-1:ep.optInt("season",-1),number=movie?null:ep==null?0:ep.optInt("number",0);
+            if(!movie&&(season<0||number<1))continue;
+            int runtime=(movie?item:ep).optInt("runtime",0);String shot=movie?null:image(ep,"screenshot");
+            result.add(new PlaybackCheckpoint(art.getMedia(),season,number,progress,at,runtime>0?runtime*60000L:null,id,shot==null?art.getBackdropUrl():shot));
+        }
+        return result;
+    }
+    List<PlaybackCheckpoint> playback(String client,String token,int limit)throws Exception {
+        int max=Math.max(1,Math.min(250,limit));List<PlaybackCheckpoint> result=new ArrayList<>();
+        for(int page=1;page<=10&&result.size()<max;page++) {
+            Reply reply=api("/sync/playback?extended=full&limit=50&page="+page,client,token,null);JSONArray rows=reply.array();
+            result.addAll(readPlayback(rows,max-result.size()));
+            if(rows.length()==0||(reply.pages>0&&page>=reply.pages)||(reply.pages<0&&rows.length()<50))break;
+        }
+        result.sort((a,b)->Long.compare(b.getUpdatedAtMs(),a.getUpdatedAtMs()));return result;
+    }
+    private static JSONObject playbackIds(TrackingTitle media)throws Exception {
+        JSONObject ids=new JSONObject();
+        for(String key:new String[]{"trakt","imdb","tmdb","tvdb"}) {
+            String value=media.getIds().get(key);if(value==null)continue;
+            if("imdb".equals(key)){if(value.matches("tt[0-9]+"))ids.put(key,value);}
+            else if(value.matches("[0-9]+")){long n=Long.parseLong(value);if(n>0)ids.put(key,n);}
+        }
+        return ids;
+    }
+    private TrackingTitle playbackMovie(String client,String token,TrackingTitle target)throws Exception {
+        if(playbackIds(target).length()>0)return target;
+        if(target.getYear()==null)return null;
+        Map<String,TrackingTitle> matches=new HashMap<>();
+        for(CatalogEntry row:search(client,token,target.getTitle(),30)) {
+            TrackingTitle found=row.getMedia();String id=found.getIds().get("trakt");
+            if(found.getKind()==TrackingKind.MOVIE&&target.getYear().equals(found.getYear())&&normalized(target.getTitle()).equals(normalized(found.getTitle()))&&id!=null)matches.put(id,found);
+        }
+        return matches.size()==1?matches.values().iterator().next():null;
+    }
+    JSONObject playbackPayload(String client,String token,PlaybackCheckpoint checkpoint)throws Exception {
+        double progress=checkpoint.getPercent();if(!Double.isFinite(progress)||progress<1||progress>100)return null;
+        TrackingTitle media=checkpoint.getMedia();JSONObject payload=new JSONObject().put("progress",progress);
+        if(media.getKind()==TrackingKind.MOVIE) {
+            TrackingTitle resolved=playbackMovie(client,token,media);if(resolved==null)return null;
+            JSONObject ids=playbackIds(resolved);if(ids.length()==0)return null;
+            return payload.put("movie",new JSONObject().put("ids",ids));
+        }
+        Integer season=checkpoint.getSeason(),episode=checkpoint.getEpisode();if(season==null||episode==null||season<0||episode<1)return null;
+        String show=showId(client,token,media);if(show==null)return null;
+        JSONObject item=api("/shows/"+show+"/seasons/"+season+"/episodes/"+episode,client,token,null).object();
+        if(item.optInt("season",-1)!=season||item.optInt("number",0)!=episode)return null;
+        JSONObject ids=item.optJSONObject("ids");if(ids==null||ids.optLong("trakt",0)<=0)return null;
+        return payload.put("episode",new JSONObject().put("ids",new JSONObject().put("trakt",ids.getLong("trakt"))));
+    }
+    boolean savePlayback(String client,String token,PlaybackCheckpoint checkpoint)throws Exception {
+        JSONObject payload=playbackPayload(client,token,checkpoint);if(payload==null)return false;
+        // Next retains its existing 90% completion policy; never use stop for an ordinary partial view.
+        boolean complete=checkpoint.getPercent()>=90;
+        JSONObject result=api(complete?"/scrobble/stop":"/scrobble/pause",client,token,payload).object();
+        return (complete?"scrobble":"pause").equals(result.optString("action"));
+    }
+    boolean removePlayback(String client,String token,String id)throws Exception {
+        if(id==null||!id.matches("[0-9]+"))return false;
+        if(System.currentTimeMillis()<retryUntil)throw new IllegalStateException("Trakt rate limited");
+        Reply reply=deleteTransport.call("/sync/playback/"+id,client,token);
+        if(reply.code==429)retryUntil=System.currentTimeMillis()+1000L*Math.max(60,Math.min(86400,reply.retryAfter));
+        return reply.code==404||(reply.code>=200&&reply.code<300);
+    }
     static JSONObject watchPayload(TrackingEvent event) throws Exception {
         JSONObject ids=new JSONObject();
         for(String key:new String[]{"trakt","imdb","tmdb","tvdb"}) {

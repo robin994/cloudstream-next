@@ -61,6 +61,38 @@ val generateGitHash = tasks.register<GenerateGitHashTask>("generateGitHash") {
     outputDir.set(layout.buildDirectory.dir("generated/git"))
 }
 
+/** Compile the same extension implementation into the APK under its own namespace. */
+abstract class GenerateBundledTraktSourcesTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val destination = outputDir.get().asFile.resolve("dev/cloudstream/next/bundled/trakt")
+        destination.mkdirs()
+        val sources = sourceFiles.files
+        require(sources.map { it.name }.toSet() == setOf("TraktApi.java", "TraktSession.java", "TraktTrackingExtension.java", "TraktTrackingProvider.java"))
+        sources.forEach { source ->
+            val text = source.readText()
+            require(text.startsWith("package dev.cloudstream.next.trakt;"))
+            destination.resolve(source.name).writeText(text.replaceFirst(
+                "package dev.cloudstream.next.trakt;",
+                "package dev.cloudstream.next.bundled.trakt;"
+            ))
+        }
+    }
+}
+
+val generateBundledTraktSources = tasks.register<GenerateBundledTraktSourcesTask>("generateBundledTraktSources") {
+    sourceFiles.from(rootProject.fileTree("tracking-extensions/trakt/src") { include("**/*.java") })
+    sourceFiles.from(rootProject.file("desktopApp/src/jvmMain/java/dev/cloudstream/next/trakt/TraktApi.java"))
+    outputDir.set(layout.buildDirectory.dir("generated/source/bundledTrakt"))
+}
+
 android {
     @Suppress("UnstableApiUsage")
     testOptions {
@@ -80,6 +112,10 @@ android {
             variant.sources.assets?.addGeneratedSourceDirectory(
                 generateGitHash,
                 GenerateGitHashTask::outputDir
+            )
+            variant.sources.java?.addGeneratedSourceDirectory(
+                generateBundledTraktSources,
+                GenerateBundledTraktSourcesTask::outputDir
             )
         }
     }
@@ -300,6 +336,7 @@ dependencies {
 
     implementation(project(":library"))
     implementation(project(":shared"))
+    implementation(project(":core"))
 }
 
 tasks.register<Jar>("androidSourcesJar") {

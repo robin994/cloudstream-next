@@ -27,6 +27,12 @@ final class TraktSession {
         return gen.generateKey();
     }
     String client(String profile){return prefs.getString(profile+".client","");}
+    synchronized String binding(String profile){
+        if(!connected(profile))return null;
+        String key=profile+".binding";String value=prefs.getString(key,null);
+        if(value==null){value=java.util.UUID.randomUUID().toString();if(!prefs.edit().putString(key,value).commit())return null;}
+        return value;
+    }
     boolean connected(String profile){return !client(profile).isEmpty() && prefs.contains(profile+".token");}
     JSONObject load(String profile)throws Exception {
         String encrypted=prefs.getString(profile+".token",null);if(encrypted==null)throw new IllegalStateException("Connect account");
@@ -42,5 +48,5 @@ final class TraktSession {
         String encoded=Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(token.toString().getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
         if(!prefs.edit().putString(profile+".client",client).putString(profile+".token",encoded).commit())throw new IllegalStateException("Could not save credentials");
     }
-    void clear(String profile){prefs.edit().remove(profile+".token").remove(profile+".client").apply();}
+    synchronized void clear(String profile){prefs.edit().remove(profile+".token").remove(profile+".client").remove(profile+".binding").apply();}
 }

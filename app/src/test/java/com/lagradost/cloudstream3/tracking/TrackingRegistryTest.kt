@@ -28,6 +28,19 @@ class TrackingRegistryTest {
         assertSame(replacement, registry.get("trakt"))
         assertEquals(2, registry.list().size)
     }
+    @Test fun bundledTraktWinsOverPreviouslyImportedVersion() {
+        val registry = TrackingProviderRegistry()
+        val imported = Fake("trakt")
+        val bundled = Fake("trakt")
+        val other = Fake("alternative")
+        registry.register("legacy.cs3", imported)
+        registry.register(TrackingProviderRegistry.BUNDLED_TRAKT_OWNER, bundled)
+        registry.register("alternative.cs3", other)
+        assertSame(bundled, registry.get("trakt"))
+        assertEquals(setOf(bundled, other), registry.list().toSet())
+        registry.unregister("legacy.cs3")
+        assertSame(bundled, registry.get("trakt"))
+    }
     @Test fun rejectsDuplicateIdentityAndUnknownApiVersion() {
         val registry = TrackingProviderRegistry()
         val first = Fake("trakt")

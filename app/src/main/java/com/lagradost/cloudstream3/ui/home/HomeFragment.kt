@@ -14,7 +14,10 @@ import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.FrameLayout
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.ui.catalog.CatalogViewModel
 import com.lagradost.cloudstream3.ui.catalog.CatalogPage
@@ -625,7 +628,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
 
     override fun onResume() {
         super.onResume()
-        if (catalogue.personal.value == true) catalogue.refresh()
+        catalogue.refresh()
     }
 
     override fun onDestroyView() {
@@ -689,32 +692,36 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
 
     @SuppressLint("SetTextI18n")
     override fun onBindingCreated(binding: FragmentHomeBinding) {
+        viewLifecycleOwner.lifecycleScope.launch { viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { com.lagradost.cloudstream3.tracking.PlaybackSync.request(DataStoreHelper.currentAccount); delay(30_000L) }
+        } }
         val root = binding.root as FrameLayout
         val original = FrameLayout(requireContext())
         // Move the existing real provider UI as a unit: bindings and callbacks remain unchanged.
         val originalChildren = (0 until root.childCount).map(root::getChildAt)
         originalChildren.forEach { child -> val params = child.layoutParams; root.removeView(child); original.addView(child, params) }
         root.addView(original, FrameLayout.LayoutParams(-1, -1))
-        val personalPage = CatalogPage(requireContext(), discover = false, tv = isLayout(TV or EMULATOR),
+        fun personalContent(context: android.content.Context, embedded: Boolean) = CatalogPage(context, discover = false, tv = isLayout(TV or EMULATOR),
             refresh = { catalogue.refresh(force = true) },
             manage = { (activity as? MainActivity)?.openTrackingServices() },
             open = { (activity as? MainActivity)?.openCatalogDetails(it) },
             openLocal = { card, resume ->
                 if ((activity as? MainActivity)?.openSourceDetails(card, resume) != true) handleSearchClickCallback(SearchClickCallback(if (resume) SEARCH_ACTION_PLAY_FILE else SEARCH_ACTION_LOAD, cataloguePage ?: binding.root, -1, card))
             },
-            changed = { catalogue.refreshLocal() })
+            changed = { catalogue.refreshLocal() }, embeddedPersonal = embedded, openCloudResume = { (activity as? MainActivity)?.openCloudResume(it) })
+        val personalPage = personalContent(requireContext(), false)
         cataloguePage = personalPage
         root.addView(personalPage, FrameLayout.LayoutParams(-1, -1))
         catalogue.personal.observe(viewLifecycleOwner) { personal ->
             original.isVisible = !personal
             personalPage.isVisible = personal
-            if (personal) catalogue.refresh()
+            catalogue.refresh()
         }
         catalogue.state.observe(viewLifecycleOwner) { personalPage.render(it) }
-        homeViewModel.resumeWatching.observe(viewLifecycleOwner) { if (catalogue.personal.value == true) catalogue.refreshLocal() }
-        homeViewModel.bookmarks.observe(viewLifecycleOwner) { if (catalogue.personal.value == true) catalogue.refreshLocal() }
+        homeViewModel.resumeWatching.observe(viewLifecycleOwner) { catalogue.refreshLocal() }
+        homeViewModel.bookmarks.observe(viewLifecycleOwner) { catalogue.refreshLocal() }
         viewLifecycleOwner.lifecycleScope.launch {
-            TrackingRegistry.providers.revision.collect { if (catalogue.personal.value == true) catalogue.refresh() }
+            TrackingRegistry.providers.revision.collect { catalogue.refresh() }
         }
         context?.let { HomeChildItemAdapter.updatePosterSize(it) }
         (activity as? ComponentActivity)?.attachBackPressedCallback("HomeFragment_BackPress") {
@@ -736,7 +743,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             }
 
             val homeMasterAdapter = HomeParentItemAdapterPreview(
-                homeViewModel, accountViewModel
+                homeViewModel, accountViewModel, catalogue.state, { context -> personalContent(context, true) }
             )
             homeMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             homeMasterRecycler.adapter = homeMasterAdapter

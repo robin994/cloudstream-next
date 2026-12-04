@@ -154,4 +154,20 @@
     <string name="next_profile_first">Create your own profile to get started. Your list, history and preferences will be personal.</string>
     <string name="next_profile_recover">Recover previous profile</string>
     <string name="next_profile_active">Profile: %1$s</string>
+    <string name="next_library_favorites">Favorites</string>
+    <string name="next_library_history">Watched history</string>
+    <string name="next_library_empty">Nothing in this collection yet.</string>
+    <string name="next_library_more">Show more</string>
+    <string name="next_episode_runtime">%1$d min</string>
+    <string name="next_library_other_services">Other libraries</string>
+    <string name="next_resume_progress">%1$d%% · %2$d min left</string>
+    <string name="next_resume_coordinates">S%1$d:E%2$d</string>
+    <string name="next_resume_not_started">Ready to start</string>
+    <string name="next_resume_unknown">Duration unavailable</string>
+    <string name="next_cloud_enable">Enable playback sync</string>
+    <string name="next_cloud_disable">Disable playback sync</string>
+    <string name="next_cloud_consent">Sync new playback progress with this connected account. On other devices, connect the same tracker account and enable this option. Existing local history will not be automatically uploaded.</string>
+    <string name="next_cloud_percent">%1$d%% · Synced</string>
+    <string name="next_cloud_remaining">%1$d%% · About %2$d min left · Synced</string>
+    <string name="next_cloud_remove">Remove from Continue watching on linked devices</string>
 </resources>

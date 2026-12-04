@@ -14,6 +14,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
+import androidx.recyclerview.widget.RecyclerView
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.drawable.DrawableCompat
 import com.lagradost.cloudstream3.TvType
@@ -35,7 +36,6 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
             Triple(R.id.next_nav_home, R.id.navigation_home, R.string.title_home),
             Triple(R.id.next_nav_discover, R.id.navigation_discover, R.string.next_catalog_discover),
             Triple(R.id.next_nav_library, R.id.navigation_library, R.string.library),
-            Triple(R.id.next_nav_downloads, R.id.navigation_downloads, R.string.title_downloads),
             Triple(R.id.next_nav_settings, R.id.navigation_settings, R.string.title_settings)
         )
         fun tabId(destination: Int): Int = navigation.firstOrNull { it.second == destination }?.first ?: R.id.next_nav_home
@@ -63,6 +63,8 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     var onRecommendations: () -> Unit = {}
     var onBrowseSources: () -> Unit = {}
     private var personalHome = true
+    private val sourceRowsFocus = HomeContentFocus.SourceRows()
+    fun cancelPendingSourceFocus() = sourceRowsFocus.cancel()
     private var selected = R.id.navigation_home
     private var filter = BrowseFilter()
     private var sourceName: String? = null
@@ -230,12 +232,14 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     }
     fun setProfile(account: DataStoreHelper.Account?) {
         profile.contentDescription = account?.let { context.getString(R.string.next_profile_active, it.name) } ?: context.getString(R.string.account)
-        if (account != null) avatar.loadImage(account.image) else avatar.setImageResource(R.drawable.ic_outline_account_circle_24)
+        // Cancel any old asynchronous image request, including when switching to a built-in avatar.
+        avatar.loadImage(account?.image)
+        if (account == null) avatar.setImageResource(R.drawable.ic_outline_account_circle_24)
     }
-    fun selectDestination(destination: Int) { selected = destination; render() }
+    fun selectDestination(destination: Int) { if (selected != destination) sourceRowsFocus.cancel(); selected = destination; render() }
     fun setSource(name: String?, types: Set<TvType>) { sourceName = name; sourceTypes = types; render() }
     fun setFilter(value: BrowseFilter) { filter = value; render() }
-    fun setPersonalHome(value: Boolean) { personalHome = value; render() }
+    fun setPersonalHome(value: Boolean) { if (personalHome != value) sourceRowsFocus.cancel(); personalHome = value; render() }
     fun setHomeEmpty(value: Boolean) { homeEmpty = value; render() }
     fun focusSelected(): Boolean = tabs[tabId(selected)]?.requestFocus() == true
     fun ownsFocus(view: View?): Boolean {
@@ -246,6 +250,10 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     /** The second Home row must enter the active page, not the legacy carousel's focus sentinels. */
     fun handleHomeContentDown(focused: View?, host: View?): Boolean {
         if (selected != R.id.navigation_home || !isShown || !categoryScroll.isShown || focused == null) return false
+        if (!personalHome) {
+            val master = host?.findViewById<View>(R.id.home_master_recycler) as? RecyclerView
+            if (master != null && sourceRowsFocus.down(master,focused)) return true
+        }
         var parent = focused.parent
         while (parent != null && parent !== categoryRow) parent = parent.parent
         if (parent !== categoryRow) return false

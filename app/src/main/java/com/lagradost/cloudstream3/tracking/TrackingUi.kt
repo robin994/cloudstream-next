@@ -39,8 +39,22 @@ class TrackingUi(private val activity: FragmentActivity, private val importExten
         val entries = mutableListOf(text(R.string.next_tracking_configure))
         if (connected) entries.addAll(listOf(text(R.string.next_tracking_select), text(R.string.next_tracking_sync), text(R.string.next_tracking_history)))
         if (connected && provider is TrackingTasteProvider) entries.add(text(R.string.next_tracking_sync_taste))
+        val playbackIndex = if (connected && provider is PlaybackSyncProvider) entries.size.also {
+            entries.add(text(if (PlaybackSync.enabled(profile,provider)) R.string.next_cloud_disable else R.string.next_cloud_enable))
+        } else -1
         AlertDialog.Builder(activity).setTitle(provider.name).setItems(entries.toTypedArray()) { _, index ->
             if (DataStoreHelper.currentAccount != profile || TrackingRegistry.providers.get(provider.id) !== provider) return@setItems
+            if (index == playbackIndex && provider is PlaybackSyncProvider) {
+                if (PlaybackSync.enabled(profile,provider)) PlaybackSync.enable(profile,provider,false)
+                else AlertDialog.Builder(activity).setTitle(R.string.next_cloud_enable).setMessage(R.string.next_cloud_consent)
+                    .setPositiveButton(android.R.string.ok) { _,_ ->
+                        if (DataStoreHelper.currentAccount == profile && TrackingRegistry.providers.get(provider.id) === provider) {
+                            TrackingRegistry.select(profile,provider.id)
+                            PlaybackSync.enable(profile,provider,true)
+                        }
+                    }.setNegativeButton(android.R.string.cancel,null).show()
+                return@setItems
+            }
             when (index) {
                 0 -> runCatching { provider.configure(activity, identity, Runnable { TrackingRegistry.providers.changed() }) }.onFailure { message(provider.name, text(R.string.next_tracking_error)) }
                 1 -> TrackingRegistry.select(profile, provider.id)

@@ -83,7 +83,6 @@ import com.lagradost.cloudstream3.ui.player.PlayerSubtitleHelper.Companion.toSub
 import com.lagradost.cloudstream3.ui.player.source_priority.LinkSource
 import com.lagradost.cloudstream3.ui.player.source_priority.ProfileSettings
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper
-import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper.getLinkPriority
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityProfileDialog
 import com.lagradost.cloudstream3.ui.result.ACTION_CLICK_DEFAULT
 import com.lagradost.cloudstream3.ui.result.EpisodeAdapter
@@ -172,6 +171,20 @@ class GeneratorPlayer : FullScreenPlayer() {
     }
 
 
+    private var playbackSyncSession: com.lagradost.cloudstream3.tracking.PlaybackSync.Session? = null
+    private var playbackProfile: String? = null
+    private var cloudSeekTarget: Long? = null
+    private var cloudSeekAt = 0L
+    private var cloudSeekId: Int? = null
+    private var cloudPercent: Double? = null
+    private fun checkpoint(force: Boolean) {
+        if (!::viewModel.isInitialized || playbackProfile != DataStoreHelper.currentAccount || cloudPercent != null || cloudSeekTarget != null) return
+        val meta = currentMeta as? ResultEpisode ?: return
+        val duration = player.getDuration() ?: return
+        val position = player.getPosition() ?: return
+        com.lagradost.cloudstream3.tracking.PlaybackSync.capture(playbackSyncSession,meta,position,duration,force)
+    }
+
     private var limitTitle = 0
     private var showTitle = false
     private var showName = false
@@ -240,7 +253,7 @@ class GeneratorPlayer : FullScreenPlayer() {
         super.playerStatusChanged()
         if (player.getIsPlaying()) {
             viewModel.forceClearCache = false
-        }
+        } else checkpoint(true)
     }
 
     private fun noSubtitles(): Boolean {
@@ -535,7 +548,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                 url,
                 uri,
                 startPosition = if (sameEpisode) null else {
-                    if (isNextEpisode) 0L else getPos()
+                    if (isNextEpisode || (cloudPercent != null && cloudSeekId == viewModel.state.generatorState?.id)) 0L else getPos()
                 },
                 subtitles,
                 (if (sameEpisode) currentSelectedSubtitles else null) ?: getAutoSelectSubtitle(
@@ -1636,9 +1649,7 @@ class GeneratorPlayer : FullScreenPlayer() {
             return
         }
 
-        val links = viewModel.state.sortLinks(currentQualityProfile)
-
-        val firstAvailableLink = links.firstOrNull { it.shouldUseLink }?.link
+        val firstAvailableLink = viewModel.state.automaticLinks(currentQualityProfile).firstOrNull()?.link
         if (firstAvailableLink == null) {
             noLinksFound()
             return
@@ -1715,11 +1726,9 @@ class GeneratorPlayer : FullScreenPlayer() {
     }
 
     private fun getNextLink(): DisplayLink? {
-        val links = viewModel.state.sortLinks(currentQualityProfile)
+        val links = viewModel.state.automaticLinks(currentQualityProfile)
         val currentIndex = links.indexOfFirst { it.link == currentSelectedLink }
-        val nextPotentialLink =
-            links.withIndex().firstOrNull { it.index > currentIndex && it.value.shouldUseLink }
-        return nextPotentialLink?.value
+        return links.drop(currentIndex + 1).firstOrNull()
     }
 
     override fun hasNextMirror(): Boolean {
@@ -1736,7 +1745,13 @@ class GeneratorPlayer : FullScreenPlayer() {
         loadLink(nextLink.link, true)
     }
 
+    override fun onPause() {
+        checkpoint(true)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        checkpoint(true)
         ResultFragment.updateUI()
         currentVerifyLink?.cancel()
         super.onDestroy()
@@ -1752,6 +1767,22 @@ class GeneratorPlayer : FullScreenPlayer() {
         if ((currentMeta as? ResultEpisode)?.tvType == TvType.NSFW) return
 
         if (duration <= 0L) return // idk how you achieved this, but div by zero crash
+        if (playbackProfile != null && playbackProfile != DataStoreHelper.currentAccount) return
+        if (cloudPercent != null && cloudSeekId == viewModel.state.generatorState?.id) {
+            val target = com.lagradost.cloudstream3.tracking.PlaybackMatch.position(cloudPercent!!,duration)
+            if (target != null) {
+                cloudPercent = null
+                cloudSeekTarget = target
+                cloudSeekAt = android.os.SystemClock.elapsedRealtime()
+                player.seekTo(target)
+                return
+            }
+        }
+        cloudSeekTarget?.let { target ->
+            // Avoid exporting a zero-position callback from the initial load or the seek itself.
+            if (kotlin.math.abs(position-target)>3_000 && android.os.SystemClock.elapsedRealtime()-cloudSeekAt<5_000L) return
+            cloudSeekTarget = null
+        }
         if (!hasRequestedStamps) {
             hasRequestedStamps = true
             val fetchStamps = context?.let { ctx ->
@@ -1774,6 +1805,7 @@ class GeneratorPlayer : FullScreenPlayer() {
             currentMeta,
             nextMeta
         )
+        com.lagradost.cloudstream3.tracking.PlaybackSync.capture(playbackSyncSession,currentMeta as? ResultEpisode,position,duration,false)
 
         var isOpVisible = false
         when (val meta = currentMeta) {
@@ -2234,6 +2266,7 @@ class GeneratorPlayer : FullScreenPlayer() {
 
     @MainThread
     fun releasePlayer() {
+        checkpoint(true)
         player.release()
         currentSelectedSubtitles = null
         currentSelectedLink = null
@@ -2245,6 +2278,7 @@ class GeneratorPlayer : FullScreenPlayer() {
     }
 
     fun exitPlayer() {
+        checkpoint(true)
         playerHostView?.exitFullscreen()
         player.release()
         activity?.popCurrentPage()
@@ -2252,11 +2286,18 @@ class GeneratorPlayer : FullScreenPlayer() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("index", viewModel.episodeIndex)
+        cloudPercent?.let { outState.putDouble("cloudResumePercent",it); outState.putString("cloudResumeBinding",playbackSyncSession?.binding) }
+        cloudSeekId?.let { outState.putInt("cloudResumeId",it) }
         super.onSaveInstanceState(outState)
     }
 
     override fun onBindingCreated(binding: FragmentPlayerBinding, savedInstanceState: Bundle?) {
         viewModel = ViewModelProvider(this)[PlayerGeneratorViewModel::class.java]
+        playbackProfile = DataStoreHelper.currentAccount
+        playbackSyncSession = playbackProfile?.let { com.lagradost.cloudstream3.tracking.PlaybackSync.active(it) }
+        val cloudArgs = savedInstanceState ?: arguments
+        cloudPercent = cloudArgs?.getDouble("cloudResumePercent",-1.0)?.takeIf { it.isFinite() && it>=1 && it<100 && playbackSyncSession != null && cloudArgs.getString("cloudResumeBinding") == playbackSyncSession?.binding }
+        cloudSeekId = cloudArgs?.getInt("cloudResumeId")?.takeIf { cloudArgs.containsKey("cloudResumeId") }
         sync = ViewModelProvider(this)[SyncViewModel::class.java]
 
         val uuid = savedInstanceState?.getString("uuid") ?: arguments?.getString("uuid")
@@ -2401,16 +2442,8 @@ class GeneratorPlayer : FullScreenPlayer() {
                 }
             }
 
-            safe {
-                if (viewModel.generator !is CatalogPlaybackGenerator && !isPlayerActive.get() && viewModel.state.links.any { link ->
-                        getLinkPriority(currentQualityProfile, link.first) >=
-                                QualityDataHelper.AUTO_SKIP_PRIORITY
-                    }
-                ) {
-                    startPlayer()
-                }
-            }
-
+            // Wait for link discovery to finish before automatically starting playback. A lower
+            // resolution can arrive earlier than the best mirror. The explicit Skip button remains.
             if (turnVisible && wasGone) {
                 binding.overlayLoadingSkipButton.requestFocus()
             }

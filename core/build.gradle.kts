@@ -13,9 +13,13 @@ kotlin {
             }
         }
         minSdk = libs.versions.minSdk.get().toInt()
+        compilerOptions { jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get())) }
     }
     jvm { compilerOptions { jvmTarget.set(JvmTarget.fromTarget(libs.versions.jvmTarget.get())) } }
     sourceSets {
+        val jvmCommonMain by creating { dependsOn(commonMain.get()) }
+        androidMain { dependsOn(jvmCommonMain) }
+        jvmMain { dependsOn(jvmCommonMain) }
         commonMain.dependencies {
             implementation(project(":library"))
             implementation(libs.kotlinx.coroutines.core)

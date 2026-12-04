@@ -12,12 +12,14 @@ object TasteJournal {
     private val lock = Mutex()
     private fun path(profile: String) = "$profile/next_tracking_taste"
     private fun all(profile: String) = getKey<Array<TrackingTaste>>(path(profile))?.toList().orEmpty()
+    @Synchronized fun opinions(profile: String): List<TrackingTaste> = all(profile)
     @Synchronized fun opinion(profile: String, media: TrackingTitle): Boolean? = all(profile).firstOrNull { CatalogIdentity.same(it.media, media) }?.liked
     @Synchronized fun choose(profile: String, media: TrackingTitle, liked: Boolean?): TrackingTaste {
         val old = all(profile)
         val prior = old.firstOrNull { CatalogIdentity.same(it.media, media) }
         val event = TrackingTaste(media.copy(ids = prior?.media?.ids.orEmpty() + media.ids), liked, UUID.randomUUID().toString())
         setKey(path(profile), (listOf(event) + old.filterNot { CatalogIdentity.same(it.media, media) }).toTypedArray())
+        com.lagradost.cloudstream3.ui.catalog.PersonalLibraryChanges.notifyChanged()
         return event
     }
     suspend fun sync(profile: String, provider: TrackingTasteProvider, identity: String): Pair<Int, Int> = lock.withLock {

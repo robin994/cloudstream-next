@@ -7,6 +7,8 @@ CloudStream Next is an independent experimental redesign of [CloudStream](https:
 
 For Downloader on Android TV or Fire TV, use the same permanent APK URL. The numeric Downloader code can be created through [AFTVnews](https://go.aftvnews.com/).
 
+Starting with 0.10 Alpha, the distributed Android build checks this release at startup (unless update notifications are disabled). You can also check manually in Settings > Updates. Updates verify the APK digest before handing installation to Android; the previous 0.9 Alpha requires a one-time manual update.
+
 [![Discord](https://invidget.switchblade.xyz/5Hus6fM)](https://discord.gg/5Hus6fM)
 
 

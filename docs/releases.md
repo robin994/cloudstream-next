@@ -13,6 +13,12 @@ https://github.com/robin994/cloudstream-next/releases/download/next-latest/Cloud
 2. Keep the version tag for reproducibility. Use the existing `next-latest`
    release rather than publishing a new release. Upload and verify the replacement
    APK before removing the previous asset; keep its final name unchanged.
+   Increase Android `versionCode` in `gradle/libs.versions.toml` on every published
+   update and set the APK asset label to `CloudStream Next VERSION (versionCode=CODE)`
+   (for example `CloudStream Next 0.10.0-alpha (versionCode=69)`). GitHub's SHA-256
+   asset digest must be present. The in-app updater reads this label and digest
+   from the `next-latest` release and compares the version code, not the fixed tag.
+   Maintain the same application ID and signing certificate for in-place updates.
 3. Update `next-latest` to the corresponding tested source commit, using an
    explicit tag ref and checking the previous remote value. Update the release
    title and notes to identify the new version.

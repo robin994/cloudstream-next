@@ -64,7 +64,9 @@ import com.lagradost.cloudstream3.ui.setRecycledViewPool
 
 class HomeParentItemAdapterPreview(
     private val viewModel: HomeViewModel,
-    private val accountViewModel: AccountViewModel
+    private val accountViewModel: AccountViewModel,
+    private val sharedPersonalState: androidx.lifecycle.LiveData<com.lagradost.cloudstream3.ui.catalog.CatalogState>,
+    private val createPersonalPage: (android.content.Context) -> com.lagradost.cloudstream3.ui.catalog.CatalogPage,
 ) : ParentItemAdapter(
     id = "HomeParentItemAdapterPreview".hashCode(),
     clickCallback = {
@@ -104,7 +106,7 @@ class HomeParentItemAdapterPreview(
             )
         }
 
-        return HeaderViewHolder(binding, viewModel, accountViewModel)
+        return HeaderViewHolder(binding, viewModel, accountViewModel, sharedPersonalState, createPersonalPage(parent.context))
     }
 
     override fun onBindHeader(holder: ViewHolderState<Bundle>) {
@@ -131,6 +133,8 @@ class HomeParentItemAdapterPreview(
         val binding: ViewBinding,
         val viewModel: HomeViewModel,
         accountViewModel: AccountViewModel,
+        private val sharedPersonalState: androidx.lifecycle.LiveData<com.lagradost.cloudstream3.ui.catalog.CatalogState>,
+        private val sharedPersonalPage: com.lagradost.cloudstream3.ui.catalog.CatalogPage,
     ) :
         ViewHolderState<Bundle>(binding) {
 
@@ -510,6 +514,9 @@ class HomeParentItemAdapterPreview(
         fun bind() = Unit
 
         init {
+            resumeHolder.isVisible = false; bookmarkHolder.isVisible = false
+            (binding.root as android.widget.LinearLayout).addView(sharedPersonalPage, android.widget.LinearLayout.LayoutParams(-1,-2))
+            sharedPersonalPage.isVisible = false
             previewViewpager.setPageTransformer(HomeScrollTransformer())
 
             previewViewpager.adapter = previewAdapter
@@ -618,21 +625,21 @@ class HomeParentItemAdapterPreview(
                     }
                 }
 
-                homePreviewHiddenNextFocus.setOnFocusChangeListener { _, hasFocus ->
-                    if (!hasFocus) return@setOnFocusChangeListener
-                    previewViewpager.setCurrentItem(previewViewpager.currentItem + 1, true)
-                    homePreviewInfoBtt.requestFocus()
-                }
-
-                homePreviewHiddenPrevFocus.setOnFocusChangeListener { _, hasFocus ->
-                    if (!hasFocus) return@setOnFocusChangeListener
-                    if (previewViewpager.currentItem <= 0) {
-                        //Focus the Home item as the default focus will be the header item
-                        activity?.findViewById<View>(R.id.next_nav_home)?.requestFocus()
-                    } else {
-                        previewViewpager.setCurrentItem(previewViewpager.currentItem - 1, true)
-                        binding.homePreviewInfoBtt.requestFocus()
-                        //binding.homePreviewPlayBtt.requestFocus()
+                // Carousel paging is explicitly horizontal. Tiny focus sentinels were also
+                // reachable from vertical focus search and could jump back to Home.
+                homePreviewInfoBtt.setOnKeyListener { _, key, event ->
+                    if (event.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    when (key) {
+                        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (previewViewpager.currentItem > 0) previewViewpager.setCurrentItem(previewViewpager.currentItem - 1,true)
+                            else activity?.findViewById<View>(R.id.next_nav_home)?.requestFocus()
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            previewViewpager.setCurrentItem(previewViewpager.currentItem+1,true)
+                            true
+                        }
+                        else -> false
                     }
                 }
             }
@@ -795,21 +802,8 @@ class HomeParentItemAdapterPreview(
                         binding.homePreviewReloadProvider.isGone = (name == noneApi.name)
                     }
                 }*/
-                observe(viewModel.resumeWatching) {
-                    updateResume(it)
-                }
-                observe(viewModel.bookmarks) {
-                    updateBookmarks(it)
-                }
-                observe(viewModel.availableWatchStatusTypes) { (checked, visible) ->
-                    for ((chip, watch) in toggleList) {
-                        chip.apply {
-                            isVisible = visible.contains(watch)
-                            isChecked = checked.contains(watch)
-                        }
-                    }
-                    toggleListHolder?.isGone = visible.isEmpty()
-                }
+                observe(sharedPersonalState) { sharedPersonalPage.render(it) }
+
             }
         }
     }

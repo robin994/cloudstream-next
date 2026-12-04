@@ -27,7 +27,6 @@ import com.lagradost.cloudstream3.mvvm.launchSafe
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.next.BrowseFilter
-import com.lagradost.cloudstream3.ui.next.SearchScope
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +90,6 @@ class SearchViewModel : ViewModel() {
     }
 
     @Volatile var lastQuery: String? = null
-    var searchScope = SearchScope.ALL
 
     /** Save which providers can searched again and which search result page they are on.
      * Maps provider name to search list.
