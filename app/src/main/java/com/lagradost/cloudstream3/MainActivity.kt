@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
@@ -40,6 +41,7 @@ import com.lagradost.cloudstream3.ui.catalog.CatalogDetailFragment
 import com.lagradost.cloudstream3.ui.catalog.CatalogViewModel
 import com.lagradost.cloudstream3.tracking.TrackingRegistry
 import com.lagradost.cloudstream3.tracking.BundledTracking
+import com.lagradost.cloudstream3.tracking.TrackingExtensionPicker
 import androidx.appcompat.app.AppCompatActivity
 import androidx.cardview.widget.CardView
 import androidx.core.content.edit
@@ -258,13 +260,35 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         return true
     }
     fun findCatalogTitle(title: TrackingTitle) = openCatalogDetails(CatalogEntry(title, null, null, null, null))
-    private val nextExtensionPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val nextExtensionPicker = registerForActivityResult(ActivityResultContracts.OpenDocument(), ::onTrackingExtensionPicked)
+    private val nextExtensionContentPicker = registerForActivityResult(ActivityResultContracts.GetContent(), ::onTrackingExtensionPicked)
+
+    private fun onTrackingExtensionPicked(uri: android.net.Uri?) {
         if (uri != null) lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) { PluginManager.importExtension(this@MainActivity, uri) }
             if (!isFinishing && !isDestroyed) AlertDialog.Builder(this@MainActivity)
                 .setTitle(R.string.next_tracking_import)
                 .setMessage(if (loaded) R.string.next_tracking_import_success else R.string.next_tracking_error)
                 .setPositiveButton(android.R.string.ok, null).show()
+        }
+    }
+
+    internal fun openTrackingExtensionPicker() {
+        if (isFinishing || isDestroyed) return
+        if (PluginManager.isSafeMode()) {
+            showToast(R.string.next_tracking_import_safe_mode, Toast.LENGTH_LONG)
+            return
+        }
+        val opened = TrackingExtensionPicker.open(
+            { nextExtensionPicker.launch(arrayOf("*/*")) },
+            { nextExtensionContentPicker.launch("*/*") },
+        )
+        if (!opened) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.next_tracking_import)
+                .setMessage(R.string.next_tracking_no_file_picker)
+                .setPositiveButton(android.R.string.ok, null)
+                .show().setDefaultFocus(DialogInterface.BUTTON_POSITIVE)
         }
     }
     companion object {
@@ -1253,6 +1277,9 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         setNavigationBarColorCompat(R.attr.primaryGrayBackground)
         updateLocale()
         super.onCreate(savedInstanceState)
+        // Built-in tracking does not execute downloaded extension code and does not connect an account.
+        // Keep it available even after a crash in an unrelated extension or file picker.
+        BundledTracking.ensureLoaded(this)
         try {
             if (isCastApiAvailable()) {
                 CastContext.getSharedInstance(this) { it.run() }
@@ -1398,7 +1425,6 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             }
         } else if (lastError == null) {
             ioSafe {
-                BundledTracking.ensureLoaded(this@MainActivity)
                 DataStoreHelper.currentHomePage?.let { homeApi ->
                     mainPluginsLoadedEvent.invoke(loadSinglePlugin(this@MainActivity, homeApi))
                 } ?: run {
@@ -1883,7 +1909,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         binding?.nextTopBar?.apply {
             val home = ViewModelProvider(this@MainActivity)[HomeViewModel::class.java]
             val catalogue = ViewModelProvider(this@MainActivity)[CatalogViewModel::class.java]
-            val tracking = TrackingUi(this@MainActivity, { nextExtensionPicker.launch(arrayOf("*/*")) }) { title -> findCatalogTitle(title) }
+            val tracking = TrackingUi(this@MainActivity, ::openTrackingExtensionPicker) { title -> findCatalogTitle(title) }
             nextTrackingUi = tracking
             onRecommendations = { catalogue.selectPersonal(true) }
             onBrowseSources = { catalogue.selectPersonal(false) }

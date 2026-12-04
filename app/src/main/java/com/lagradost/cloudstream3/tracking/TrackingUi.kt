@@ -17,6 +17,7 @@ class TrackingUi(private val activity: FragmentActivity, private val importExten
             AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton(android.R.string.ok, null).show()
     }
     fun manage() {
+        BundledTracking.ensureLoaded(activity)
         val profile = DataStoreHelper.currentAccount
         val providers = TrackingRegistry.providers.list()
         val entries = listOf(text(R.string.next_tracking_disabled), text(R.string.next_tracking_import)) + providers.map { provider ->

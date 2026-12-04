@@ -10,14 +10,16 @@ internal object BundledTracking {
 
     @Synchronized fun ensureLoaded(context: Context) {
         if (extension != null) return
-        val instance = TraktTrackingExtension().apply {
-            filename = TrackingProviderRegistry.BUNDLED_TRAKT_OWNER
-        }
+        var instance: TraktTrackingExtension? = null
         try {
+            instance = TraktTrackingExtension().apply {
+                filename = TrackingProviderRegistry.BUNDLED_TRAKT_OWNER
+            }
             instance.load(context.applicationContext)
             extension = instance
-        } catch (e: Exception) {
-            instance.beforeUnload()
+        } catch (e: Throwable) {
+            if (e !is Exception && e !is LinkageError) throw e
+            runCatching { instance?.beforeUnload() }
             TrackingRegistry.providers.unregister(TrackingProviderRegistry.BUNDLED_TRAKT_OWNER)
             logError(e)
         }
