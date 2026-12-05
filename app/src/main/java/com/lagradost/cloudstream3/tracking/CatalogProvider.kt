@@ -37,6 +37,11 @@ interface CatalogEpisodeMetadataProvider : CatalogEpisodeProvider {
     fun episodeMetadata(profileId: String, media: TrackingTitle, season: Int, language: String): List<CatalogEpisodeMetadata>
 }
 
+/** Localized fields are null when that language is unavailable; technical metadata is retained. */
+interface CatalogLocalizedEpisodeProvider : CatalogEpisodeMetadataProvider {
+    fun localizedEpisodeMetadata(profileId: String, media: TrackingTitle, season: Int, language: String): List<CatalogEpisodeMetadata>
+}
+
 /** Optional authenticated personal collections; distinct from local watch progress. */
 interface CatalogLibraryProvider : CatalogProvider {
     fun librarySnapshot(profileId: String, limit: Int): CatalogLibrarySnapshot

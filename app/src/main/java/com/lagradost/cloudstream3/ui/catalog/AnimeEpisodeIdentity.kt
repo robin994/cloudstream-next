@@ -89,7 +89,14 @@ internal class AnimeEpisodeIdentity(private val mapping: Map<Pair<Int, Int>, Int
                     catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 fromTitles(page,titles.orEmpty().mapValues { it.value.titles?.canonical })
             } else return emptySet()
-            val canonicalFillers = try { FillerEpisodeCheck.getFillerEpisodes(page).orEmpty() }
+            val canonicalFillers = try {
+                val ids = buildMap {
+                    page.getMalId()?.takeIf { it.toIntOrNull()?.let { n -> n > 0 } == true }?.let { put("mal",it) }
+                    page.getAniListId()?.takeIf { it.toIntOrNull()?.let { n -> n > 0 } == true }?.let { put("anilist",it) }
+                }
+                if (ids.isNotEmpty()) FillerEpisodeCheck.canonicalMedia(ids)?.fillers.orEmpty()
+                else FillerEpisodeCheck.getFillerEpisodes(page).orEmpty()
+            }
                 catch (e: CancellationException) { throw e } catch (_: Exception) { emptySet() }
             return identity.fillerCoordinates(canonicalFillers)
         }

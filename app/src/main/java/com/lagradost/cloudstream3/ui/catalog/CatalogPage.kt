@@ -464,7 +464,8 @@ class CatalogPage(
             val images = if (card.resume) {
                 // On the mixed Library grid prefer portrait art to preserve the grid's poster format.
                 if (resumeShelf) card.resumeImages else card.resumeImages.sortedBy { it.landscape }
-            } else ResumeArtwork.candidates(listOf(ResumeArtwork.image(card.poster,false,card.local?.posterHeaders)))
+            } else ResumeArtwork.candidates(card.posterImages + listOf(ResumeArtwork.image(card.entry?.media?.posterUrl,false),
+                ResumeArtwork.image(card.local?.posterUrl,false,card.local?.posterHeaders),ResumeArtwork.image(card.entry?.backdropUrl,true)))
             val signature = Triple(card.key,images,card.poster)
             if (holder.artworkSignature == signature) return
             holder.artworkSignature = signature
@@ -501,8 +502,10 @@ class CatalogPage(
             holder.progress.progress = progress?.percent ?: cloud?.percent?.toInt() ?: 0
             holder.remaining.isVisible = holder.progress.isVisible
             holder.remaining.text = when {
+                cloud != null && cloud.percent == 0.0 -> context.getString(R.string.next_resume_not_started)
                 cloud != null && cloudDuration == null -> context.getString(R.string.next_cloud_percent,cloud.percent.toInt())
                 cloud != null && progress != null -> context.getString(R.string.next_cloud_remaining,progress.percent,progress.remainingMinutes)
+                progress?.percent == 0 -> context.getString(R.string.next_resume_not_started)
                 progress != null -> context.getString(R.string.next_resume_progress,progress.percent,progress.remainingMinutes)
                 resume?.watchPos == null -> context.getString(R.string.next_resume_not_started)
                 else -> context.getString(R.string.next_resume_unknown)

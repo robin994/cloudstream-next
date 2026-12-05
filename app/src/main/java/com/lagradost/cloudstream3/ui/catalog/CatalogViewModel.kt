@@ -5,6 +5,10 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.mvvm.Resource
+import com.lagradost.cloudstream3.ui.APIRepository
+import com.lagradost.cloudstream3.ui.result.getId
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.CatalogProvider
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider
@@ -29,6 +33,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
 data class CatalogState(
     val profile: String = "",
@@ -75,6 +81,7 @@ class CatalogViewModel : ViewModel() {
             if (_state.value === next && DataStoreHelper.currentAccount == next.profile) {
                 next.projection = projection
                 _renderState.value = next
+                recoverListArtwork(next.profile,projection.mine)
             }
         }
     }
@@ -85,6 +92,8 @@ class CatalogViewModel : ViewModel() {
     private var localJob: Job? = null
     private var artworkJob: Job? = null
     private val artworkAttempts = mutableMapOf<String,Long>()
+    private var listArtworkJob: Job? = null
+    private val listArtworkAttempts = LinkedHashMap<String,Long>()
     private var historyJob: Job? = null
     private var remoteHistory = emptyList<TrackingEvent>()
     private var historyFetchedAt = 0L
@@ -106,13 +115,14 @@ class CatalogViewModel : ViewModel() {
             job?.cancel(); job = null
             fresh.clear()
             artworkJob?.cancel(); artworkJob = null; artworkAttempts.clear()
+            listArtworkJob?.cancel(); listArtworkJob = null; listArtworkAttempts.clear()
             historyJob?.cancel(); historyJob = null; remoteHistory = emptyList(); historyFetchedAt = 0L
             CatalogStore.setRemote(profile, emptyList())
             provider = active
             sessionProfile = identity
             publish(CatalogState(profile = profile, providerName = active?.name, connected = active != null))
         }
-        if (force) artworkAttempts.clear()
+        if (force) { artworkAttempts.clear(); listArtworkAttempts.clear() }
         PlaybackSync.request(profile)
         refreshLocal()
         if (active == null) return
@@ -222,6 +232,62 @@ class CatalogViewModel : ViewModel() {
             if (changed && DataStoreHelper.currentAccount == profile && TrackingRegistry.identity(profile) == identity) {
                 publish(_state.value?.takeIf { it.profile == profile }?.copy() ?: return@launch)
             }
+        }
+    }
+
+    /** Repair existing saved titles without art; a missing poster is not a reason to drop a title.
+     * Look up only the exact saved source or a verified catalog identity. Never request media links. */
+    private fun recoverListArtwork(profile: String, cards: List<CatalogCard>) {
+        if (listArtworkJob?.isActive == true || cards.isEmpty()) return
+        val identity = TrackingRegistry.identity(profile)
+        val metadata = TrackingRegistry.active(profile) as? CatalogMetadataProvider
+        val now = android.os.SystemClock.elapsedRealtime()
+        fun active() = DataStoreHelper.currentAccount == profile && TrackingRegistry.identity(profile) == identity &&
+            (TrackingRegistry.active(profile) as? CatalogMetadataProvider) === metadata
+        fun key(card: CatalogCard) = "$identity:${metadata?.id}:${card.key}"
+        val missing = cards.asSequence().filter { card ->
+            card.posterImages.none { !it.landscape } && (card.poster.isNullOrBlank() || card.posterImages.isNotEmpty()) &&
+                (metadata != null || card.local != null) && listArtworkAttempts[key(card)]?.let { now-it < 15*60_000L } != true
+        }.take(6).toList()
+        if (missing.isEmpty()) return
+        listArtworkJob = viewModelScope.launch {
+            var repaired = false
+            for (card in missing) {
+                if (!active()) break
+                listArtworkAttempts[key(card)] = android.os.SystemClock.elapsedRealtime()
+                while (listArtworkAttempts.size > 256) listArtworkAttempts.remove(listArtworkAttempts.keys.first())
+                val changed = withContext(Dispatchers.IO) {
+                    var target = card.media(profile)
+                    var updated = false
+                    val local = card.local
+                    val source = local?.let { APIHolder.getApiFromNameNull(it.apiName) }
+                    if (local != null && local.id != null && source != null) {
+                        val page = try { (withTimeoutOrNull(8_000L) { APIRepository(source).load(local.url) } as? Resource.Success)?.value }
+                            catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                        if (page != null && active() && page.getId() == local.id && page.apiName == local.apiName && CatalogIdentity.kind(page.type) == CatalogIdentity.kind(local.type)) {
+                            val before = ResumeArtwork.get(profile,local.id)
+                            TrackingJournal.remember(profile,page.getId(),page,target)
+                            target = TrackingJournal.media(profile,page.getId()) ?: target
+                            updated = before != ResumeArtwork.get(profile,local.id)
+                        }
+                    }
+                    val media = target
+                    if (active() && metadata != null && media != null && (media.ids.isNotEmpty() || media.year != null)) {
+                        try {
+                            val found = withTimeoutOrNull(8_000L) { metadata.details(identity,media,Locale.getDefault().language)?.entry }
+                                ?.takeIf { CatalogIdentity.same(media,it.media) }
+                                ?: withTimeoutOrNull(8_000L) {
+                                    metadata.search(identity,media.title,20).filter { CatalogIdentity.same(media,it.media) }
+                                        .distinctBy { it.media.ids.ifEmpty { mapOf("title" to CatalogIdentity.key(it.media)) } }.singleOrNull()
+                                }
+                            if (found != null && active()) updated = CatalogStore.rememberArtwork(profile,media,found) || updated
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Keep existing saved metadata. */ }
+                    }
+                    updated
+                }
+                repaired = repaired || changed
+            }
+            if (repaired && active()) publish(_state.value?.takeIf { it.profile == profile }?.copy() ?: return@launch)
         }
     }
 }

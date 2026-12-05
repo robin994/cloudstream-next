@@ -98,4 +98,13 @@ public class RelatedTraktInstrumentedTest {
         TrackingTitle root=new TrackingTitle("Original",TrackingKind.SHOW,2020,Map.of("trakt","1","imdb","tt0898266"),null);
         assertEquals("Related",api.related("fixture",root,18).get(0).getMedia().getTitle());
     }
+
+    @Test public void episodeTranslationsPreferRequestedLanguageAndDoNotInventItalian()throws Exception {
+        JSONArray rows=new JSONArray("[{\"season\":1,\"number\":14,\"title\":\"English title\",\"overview\":\"English overview\",\"translations\":[{\"language\":\"en\",\"overview\":\"Wrong language\"},{\"language\":\"it\",\"country\":\"ch\",\"title\":\"Titolo\",\"overview\":\"Altra variante\"},{\"language\":\"it\",\"country\":\"it\",\"overview\":\"Trama italiana\"}]},{\"season\":1,\"number\":15,\"title\":\"Only English\",\"overview\":\"Only English\"}]");
+        List<com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata> translated=TraktApi.readEpisodeMetadata(rows,1,"it",true);
+        assertEquals("Titolo",translated.get(0).getTitle());
+        assertEquals("Trama italiana",translated.get(0).getOverview());
+        assertNull(translated.get(1).getTitle());assertNull(translated.get(1).getOverview());
+        assertEquals("Only English",TraktApi.readEpisodeMetadata(rows,1,"it").get(1).getOverview());
+    }
 }

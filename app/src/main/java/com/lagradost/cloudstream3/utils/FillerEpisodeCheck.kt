@@ -3,6 +3,7 @@ package com.lagradost.cloudstream3.utils
 import androidx.annotation.WorkerThread
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.LoadResponse.Companion.getAniListId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getKitsuId
@@ -81,6 +82,28 @@ object FillerEpisodeCheck {
 
     private val strip = Regex("[ :\\-.!]")
 
+    internal data class CanonicalMedia(val ids: Map<String,String>, val fillers: Set<Int>)
+
+    private fun MappingRoot.externalIds(): Map<String,String> = mapOf(
+        "mal" to malId?.toString(), "anilist" to anilistId?.toString(), "kitsu" to kitsuId?.toString(),
+        "imdb" to imdbId, "tmdb" to themoviedbId?.toString(), "tvdb" to tvdbId?.toString()
+    ).mapNotNull { (key,value) -> value?.takeIf { it.isNotBlank() }?.let { key to it } }.toMap()
+
+    /** A series-level ID may cover several MAL seasons; do not guess the edition. */
+    @WorkerThread
+    internal fun canonicalMedia(ids: Map<String,String>): CanonicalMedia? {
+        if (ids.isEmpty()) return null
+        val candidates = loadJson().name.values.distinct().mapNotNull { media ->
+            val mapping = media.mapping ?: return@mapNotNull null
+            val known = mapping.externalIds()
+            val shared = known.keys.intersect(ids.keys)
+            if (shared.isEmpty() || shared.any { known[it] != ids[it] }) return@mapNotNull null
+            if (mapping.season != null && shared.none { it in setOf("mal","anilist","kitsu") }) return@mapNotNull null
+            CanonicalMedia(known,media.show.filler.toSet())
+        }.distinct()
+        return candidates.singleOrNull()
+    }
+
     /** Makes names more uniform to make partial matches more still give a result */
     fun stripName(name: String): String =
         name.replace(strip, "").lowercase()
@@ -96,7 +119,7 @@ object FillerEpisodeCheck {
         
         /** The entire "database" is stored as a json file we can parse */
         val stream: InputStream = com.lagradost.AnimeDB.getDatabaseStream()!!
-        val text = stream.reader().readText()
+        val text = stream.bufferedReader().use { it.readText() }
 
         val allMedia = parseJson<Array<CombinedMedia>>(text)
         val pending = Database()
@@ -122,7 +145,7 @@ object FillerEpisodeCheck {
     @WorkerThread
     fun getFillerEpisodes(data: LoadResponse): HashSet<Int>? {
         /** Only for anime */
-        if (data.type != TvType.Anime) {
+        if (data !is AnimeLoadResponse || data.type == TvType.AnimeMovie) {
             return null
         }
         /** Try to hit the cache for this entry, to avoid recreating the hashset */

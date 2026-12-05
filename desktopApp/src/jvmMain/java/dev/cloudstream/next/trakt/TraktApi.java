@@ -40,6 +40,10 @@ import java.util.LinkedHashSet;
 final class TraktApi {
     static final String API = "https://api.trakt.tv";
     static final String AUTH = "https://auth.trakt.tv";
+    static final class HttpError extends IllegalStateException {
+        final int status;
+        HttpError(int status){super("Trakt HTTP "+status);this.status=status;}
+    }
     static final class Reply {
         final int code;
         final String body;
@@ -49,7 +53,7 @@ final class TraktApi {
         Reply(int code, String body, long retryAfter, int pages) { this.code = code; this.body = body; this.retryAfter = retryAfter; this.pages=pages; }
         JSONObject object() throws Exception { return new JSONObject(body); }
         JSONArray array() throws Exception { return new JSONArray(body); }
-        Reply success() { if (code < 200 || code >= 300) throw new IllegalStateException("Trakt HTTP " + code); return this; }
+        Reply success() { if (code < 200 || code >= 300) throw new HttpError(code); return this; }
     }
     interface Transport { Reply call(boolean auth, String path, String clientId, String token, JSONObject data) throws Exception; }
     interface DeleteTransport { Reply call(String path,String clientId,String token)throws Exception; }
@@ -191,32 +195,31 @@ final class TraktApi {
         String value=obj.optString(key,"").trim(); return value.isEmpty()?null:value;
     }
     CatalogInfo details(String client,String token,TrackingTitle target,String language)throws Exception {
-        String id=target.getIds().get("trakt");
+        String id=mediaId(client,token,target);
         if(id==null || !id.matches("[0-9]+"))return null;
         String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id;
         JSONObject media=api(path+"?extended=full",client,token,null).object();
         Long date=target.getKind()==TrackingKind.MOVIE?releaseDay(media.optString("released","")):null;
         if(target.getKind()!=TrackingKind.MOVIE){long aired=parseTime(media.optString("first_aired",""));if(aired>0)date=aired;}
         CatalogEntry item=entry(media,target.getKind(),date,null);
-        if(item==null || !id.equals(item.getMedia().getIds().get("trakt")))return null;
+        if(item==null || !id.equals(item.getMedia().getIds().get("trakt")) || !sameMedia(target,item.getMedia(),false))return null;
         List<String> aliases=new ArrayList<>();
         aliases.add(target.getTitle()); aliases.add(item.getMedia().getTitle());
         String original=text(media,"original_title"); if(original!=null)aliases.add(original);
-        String translated=null, description=null;
+        String translated=null, description=null, tagline=text(media,"tagline");
         if(language!=null && language.matches("[a-z]{2}") && !"en".equals(language)) {
             try {
                 JSONArray translations=api(path+"/translations/"+language,client,token,null).array();
-                for(int i=0;i<translations.length();i++) {
-                    JSONObject t=translations.optJSONObject(i);String name=text(t,"title");
-                    if(name!=null){aliases.add(name);if(translated==null)translated=name;}
-                    if(description==null)description=text(t,"overview");
-                }
+                translated=localizedField(translations,language,"title");
+                description=localizedField(translations,language,"overview");
+                tagline=localizedField(translations,language,"tagline");
+                if(translated!=null)aliases.add(translated);
             } catch(Exception ignored) { /* Optional metadata; preserve the summary. */ }
         }
         List<String> genres=new ArrayList<>(); JSONArray raw=media.optJSONArray("genres");
         if(raw!=null)for(int i=0;i<raw.length();i++) {String genre=raw.optString(i,"");if(!genre.isEmpty())genres.add(genre);}
         int runtime=media.optInt("runtime",0); double rating=media.optDouble("rating",0);
-        return new CatalogInfo(item,aliases,translated,description,genres,runtime>0?runtime:null,text(media,"certification"),rating>0&&rating<=10?rating:null,image(media,"clearlogo"),text(media,"tagline"));
+        return new CatalogInfo(item,aliases,translated,description,genres,runtime>0?runtime:null,text(media,"certification"),rating>0&&rating<=10?rating:null,image(media,"clearlogo"),tagline);
     }
     private static TrailerData trailerReference(String url) {
         if(url==null||!url.startsWith("https://"))return null;
@@ -501,29 +504,45 @@ final class TraktApi {
             return ordered;
         }
     }
+    static String localizedField(JSONArray translations,String language,String field) {
+        if(translations==null)return null;
+        String fallback=null;
+        for(int j=0;j<translations.length();j++) {
+            JSONObject row=translations.optJSONObject(j);
+            if(row==null||!language.equalsIgnoreCase(row.optString("language")))continue;
+            String value=text(row,field);if(value==null)continue;
+            if(language.equalsIgnoreCase(row.optString("country")))return value;
+            if(fallback==null)fallback=value;
+        }
+        return fallback;
+    }
     static List<CatalogEpisodeMetadata> readEpisodeMetadata(JSONArray rows,int season,String language) {
+        return readEpisodeMetadata(rows,season,language,false);
+    }
+    static List<CatalogEpisodeMetadata> readEpisodeMetadata(JSONArray rows,int season,String language,boolean localizedOnly) {
         List<CatalogEpisodeMetadata> result=new ArrayList<>();
         Set<Integer> seen=new HashSet<>();
         for(int i=0;i<rows.length()&&result.size()<3000;i++) {
             JSONObject row=rows.optJSONObject(i);if(row==null || row.optInt("season",-1)!=season)continue;
             int number=row.optInt("number",0);if(number<1||!seen.add(number))continue;
-            String name=text(row,"title"),overview=text(row,"overview");
+            String name=localizedOnly&&!"en".equals(language)?null:text(row,"title");
+            String overview=localizedOnly&&!"en".equals(language)?null:text(row,"overview");
             JSONArray translations=row.optJSONArray("translations");
-            if(translations!=null)for(int j=0;j<translations.length();j++) {
-                JSONObject t=translations.optJSONObject(j);if(t==null || !language.equalsIgnoreCase(t.optString("language")))continue;
-                String translated=text(t,"title"), description=text(t,"overview");
-                if(translated!=null)name=translated;if(description!=null)overview=description;break;
-            }
+            String translated=localizedField(translations,language,"title"),description=localizedField(translations,language,"overview");
+            if(translated!=null)name=translated;if(description!=null)overview=description;
             int duration=row.optInt("runtime",0);double rating=row.optDouble("rating",0);long aired=parseTime(row.optString("first_aired",""));
             result.add(new CatalogEpisodeMetadata(season,number,name,overview,image(row,"screenshot"),duration>0?duration:null,rating>0&&rating<=10?rating:null,aired>0?aired:null));
         }
         return result;
     }
     List<CatalogEpisodeMetadata> episodeMetadata(String client,String token,TrackingTitle target,int season,String language)throws Exception {
+        return episodeMetadata(client,token,target,season,language,false);
+    }
+    List<CatalogEpisodeMetadata> episodeMetadata(String client,String token,TrackingTitle target,int season,String language,boolean localizedOnly)throws Exception {
         String id=showId(client,token,target);if(id==null||season<0)return new ArrayList<>();
         String lang=language!=null&&language.matches("[a-z]{2}")?language:"en";
         String path="/shows/"+id+"/seasons/"+season+"?extended=full&translations="+lang;
-        return readEpisodeMetadata(api(path,client,token,null).array(),season,lang);
+        return readEpisodeMetadata(api(path,client,token,null).array(),season,lang,localizedOnly);
     }
     List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
         String id=showId(client,token,title);
@@ -706,7 +725,9 @@ final class TraktApi {
             JSONObject row=rows.optJSONObject(i);if(row==null)continue;
             boolean movie="movie".equals(row.optString("type"));if(!movie&&!"episode".equals(row.optString("type")))continue;
             double progress=row.optDouble("progress",-1);long at=parseTime(row.optString("paused_at",""));
-            String id=row.optString("id","");if(!id.matches("[0-9]+")||!Double.isFinite(progress)||progress<1||progress>=100||at<=0)continue;
+            String id=row.optString("id","");if(!id.matches("[0-9]+")||!Double.isFinite(progress)||progress<0||progress>=100||at<=0)continue;
+            // Some Trakt deployments reject zero. Treat the minimum wire marker as not started.
+            if(progress<=1.0)progress=0.0;
             JSONObject item=row.optJSONObject(movie?"movie":"show"),ep=row.optJSONObject("episode");
             CatalogEntry art=entry(item,movie?TrackingKind.MOVIE:TrackingKind.SHOW,null,null);if(art==null||art.getMedia().getIds().isEmpty())continue;
             Integer season=movie?null:ep==null?-1:ep.optInt("season",-1),number=movie?null:ep==null?0:ep.optInt("number",0);
@@ -744,14 +765,86 @@ final class TraktApi {
         }
         return matches.size()==1?matches.values().iterator().next():null;
     }
+    private static final long DAY_MS=86400000L;
+    private static final class PlaybackEpisode {
+        final int season,number,absolute;
+        final long aired;
+        final String name;
+        PlaybackEpisode(int season,JSONObject row){this.season=season;number=row.optInt("number",0);absolute=row.optInt("number_abs",0);aired=parseTime(row.optString("first_aired",""));name=row.optString("title","");}
+    }
+    private static String episodeName(String name){
+        if(name==null)return "";
+        String key=normalized(name);
+        return key.matches("(?:episode|episodio|ep|capitolo)?[0-9]+")?"":key;
+    }
+    /** Match a source's unseasoned episode to Trakt coordinates, never assume season 1. */
+    static int[] unseasonedCoordinates(JSONArray seasons,int number,String hint,Long firstAiredMs){
+        if(number<1)return null;
+        List<PlaybackEpisode> episodes=new ArrayList<>();
+        for(int i=0;i<seasons.length();i++){
+            JSONObject row=seasons.optJSONObject(i);if(row==null)continue;
+            int season=row.optInt("number",-1);JSONArray items=row.optJSONArray("episodes");if(season<0||items==null)continue;
+            for(int j=0;j<items.length();j++){
+                JSONObject ep=items.optJSONObject(j);if(ep==null||ep.optInt("season",season)!=season)continue;
+                PlaybackEpisode e=new PlaybackEpisode(season,ep);
+                if(e.number>0)episodes.add(e);
+            }
+        }
+        String name=episodeName(hint);
+        List<PlaybackEpisode> absolute=new ArrayList<>(),named=new ArrayList<>(),dated=new ArrayList<>(),regular=new ArrayList<>();
+        for(PlaybackEpisode e:episodes){
+            if(e.season>0)regular.add(e);
+            boolean dateCompatible=firstAiredMs==null||firstAiredMs<=0||e.aired<=0||Math.abs(e.aired/DAY_MS-firstAiredMs/DAY_MS)<=1;
+            if(!dateCompatible)continue;
+            if(e.season>0&&e.absolute==number)absolute.add(e);
+            if(!name.isEmpty()&&name.equals(episodeName(e.name)))named.add(e);
+            if(firstAiredMs!=null&&firstAiredMs>0&&e.aired>0&&e.aired/DAY_MS==firstAiredMs/DAY_MS)dated.add(e);
+        }
+        PlaybackEpisode matched=null;
+        if(absolute.size()==1){matched=absolute.get(0);if(named.size()==1&&named.get(0)!=matched)return null;if(dated.size()==1&&dated.get(0)!=matched)return null;}
+        else if(named.size()==1){matched=named.get(0);if(!absolute.isEmpty()&&!absolute.contains(matched)||dated.size()==1&&dated.get(0)!=matched)return null;}
+        else if(dated.size()==1){matched=dated.get(0);if(!absolute.isEmpty()&&!absolute.contains(matched)||!named.isEmpty()&&!named.contains(matched))return null;}
+        // A single continuous numbering across all regular seasons is also unambiguous.
+        if(matched==null&&absolute.isEmpty()&&named.isEmpty()&&dated.isEmpty()){
+            Map<Integer,PlaybackEpisode> continuous=new HashMap<>();boolean unique=true;
+            for(PlaybackEpisode e:regular){if(continuous.put(e.number,e)!=null||e.absolute>0&&e.absolute!=e.number){unique=false;break;}}
+            if(unique&&!continuous.isEmpty()&&continuous.size()==Collections.max(continuous.keySet())){
+                PlaybackEpisode candidate=continuous.get(number);
+                if(candidate!=null&&(firstAiredMs==null||firstAiredMs<=0||candidate.aired<=0||Math.abs(candidate.aired/DAY_MS-firstAiredMs/DAY_MS)<=1))matched=candidate;
+            }
+        }
+        return matched==null?null:new int[]{matched.season,matched.number};
+    }
+    private static final class CachedSeasons {
+        final JSONArray seasons;final long expires;
+        CachedSeasons(JSONArray seasons){this.seasons=seasons;expires=System.currentTimeMillis()+3600000L;}
+    }
+    private final Map<String,CachedSeasons> playbackSeasons=new LinkedHashMap<>();
+    private JSONArray playbackSeasons(String client,String token,String show)throws Exception {
+        synchronized(playbackSeasons){CachedSeasons cached=playbackSeasons.get(show);if(cached!=null&&cached.expires>System.currentTimeMillis())return cached.seasons;}
+        JSONArray rows=api("/shows/"+show+"/seasons?extended=full,episodes",client,token,null).array();
+        synchronized(playbackSeasons){if(playbackSeasons.size()>=12)playbackSeasons.remove(playbackSeasons.keySet().iterator().next());playbackSeasons.put(show,new CachedSeasons(rows));}
+        return rows;
+    }
+    PlaybackCheckpoint resolvePlayback(String client,String token,PlaybackCheckpoint checkpoint,String name,Long aired)throws Exception {
+        if(checkpoint.getMedia().getKind()==TrackingKind.MOVIE||checkpoint.getSeason()!=null)return checkpoint;
+        Integer episode=checkpoint.getEpisode();if(episode==null||episode<1)return null;
+        String show=showId(client,token,checkpoint.getMedia());if(show==null)return null;
+        int[] coordinate=unseasonedCoordinates(playbackSeasons(client,token,show),episode,name,aired);
+        if(coordinate==null)return null;
+        TrackingTitle original=checkpoint.getMedia();Map<String,String> ids=new HashMap<>(original.getIds());ids.put("trakt",show);
+        TrackingTitle media=new TrackingTitle(original.getTitle(),original.getKind(),original.getYear(),ids,original.getPosterUrl());
+        return new PlaybackCheckpoint(media,coordinate[0],coordinate[1],checkpoint.getPercent(),checkpoint.getUpdatedAtMs(),checkpoint.getDurationMs(),checkpoint.getRemoteId(),checkpoint.getBackdropUrl());
+    }
     JSONObject playbackPayload(String client,String token,PlaybackCheckpoint checkpoint)throws Exception {
-        double progress=checkpoint.getPercent();if(!Double.isFinite(progress)||progress<1||progress>100)return null;
+        double progress=checkpoint.getPercent();if(!Double.isFinite(progress)||progress<0||progress>100)return null;
         TrackingTitle media=checkpoint.getMedia();JSONObject payload=new JSONObject().put("progress",progress);
         if(media.getKind()==TrackingKind.MOVIE) {
             TrackingTitle resolved=playbackMovie(client,token,media);if(resolved==null)return null;
             JSONObject ids=playbackIds(resolved);if(ids.length()==0)return null;
             return payload.put("movie",new JSONObject().put("ids",ids));
         }
+        if(checkpoint.getSeason()==null){checkpoint=resolvePlayback(client,token,checkpoint,null,null);if(checkpoint==null)return null;media=checkpoint.getMedia();}
         Integer season=checkpoint.getSeason(),episode=checkpoint.getEpisode();if(season==null||episode==null||season<0||episode<1)return null;
         String show=showId(client,token,media);if(show==null)return null;
         JSONObject item=api("/shows/"+show+"/seasons/"+season+"/episodes/"+episode,client,token,null).object();
@@ -759,11 +852,23 @@ final class TraktApi {
         JSONObject ids=item.optJSONObject("ids");if(ids==null||ids.optLong("trakt",0)<=0)return null;
         return payload.put("episode",new JSONObject().put("ids",new JSONObject().put("trakt",ids.getLong("trakt"))));
     }
-    boolean savePlayback(String client,String token,PlaybackCheckpoint checkpoint)throws Exception {
+    private long lastPlaybackWrite;
+    private JSONObject scrobble(String path,String client,String token,JSONObject payload)throws Exception {
+        long remaining=1100L-(System.nanoTime()/1000000L-lastPlaybackWrite);if(remaining>0)Thread.sleep(remaining);
+        lastPlaybackWrite=System.nanoTime()/1000000L;
+        return api(path,client,token,payload).object();
+    }
+    synchronized boolean savePlayback(String client,String token,PlaybackCheckpoint checkpoint)throws Exception {
         JSONObject payload=playbackPayload(client,token,checkpoint);if(payload==null)return false;
         // Next retains its existing 90% completion policy; never use stop for an ordinary partial view.
         boolean complete=checkpoint.getPercent()>=90;
-        JSONObject result=api(complete?"/scrobble/stop":"/scrobble/pause",client,token,payload).object();
+        JSONObject result;
+        try{result=scrobble(complete?"/scrobble/stop":"/scrobble/pause",client,token,payload);}
+        catch(HttpError error){
+            if(error.status!=422||checkpoint.getPercent()!=0.0)throw error;
+            // Preserve a restart marker when Trakt's minimum progress rule rejects zero.
+            result=scrobble("/scrobble/pause",client,token,payload.put("progress",1.0));
+        }
         return (complete?"scrobble":"pause").equals(result.optString("action"));
     }
     boolean removePlayback(String client,String token,String id)throws Exception {

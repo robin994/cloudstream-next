@@ -11,7 +11,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider;
-import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadataProvider;
+import com.lagradost.cloudstream3.tracking.CatalogLocalizedEpisodeProvider;
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata;
 import com.lagradost.cloudstream3.tracking.CatalogLibraryProvider;
 import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
@@ -28,14 +28,14 @@ import com.lagradost.cloudstream3.tracking.CatalogSection;
 import com.lagradost.cloudstream3.tracking.TrackingTitle;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
 import com.lagradost.cloudstream3.tracking.PlaybackCheckpoint;
-import com.lagradost.cloudstream3.tracking.PlaybackSyncProvider;
+import com.lagradost.cloudstream3.tracking.PlaybackCoordinateProvider;
 import org.json.JSONObject;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisodeMetadataProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
+final class TraktTrackingProvider implements PlaybackCoordinateProvider, CatalogLocalizedEpisodeProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -82,6 +82,10 @@ final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisod
         try{check();return api.episodeMetadata(session.client(profile),null,title,season,language);}
         catch(Exception e){throw new IllegalStateException("Trakt episode metadata unavailable",e);}
     }
+    @Override public List<CatalogEpisodeMetadata> localizedEpisodeMetadata(String profile,TrackingTitle title,int season,String language){
+        try{check();return api.episodeMetadata(session.client(profile),null,title,season,language,true);}
+        catch(Exception e){throw new IllegalStateException("Trakt localized episode metadata unavailable",e);}
+    }
     @Override public CatalogLibrarySnapshot librarySnapshot(String profile,int limit){
         try{String token=access(profile);return api.librarySnapshot(session.client(profile),token,limit);}
         catch(Exception e){throw new IllegalStateException("Trakt library unavailable",e);}
@@ -103,6 +107,9 @@ final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisod
     }
     @Override public List<PlaybackCheckpoint> playback(String profile,String binding,int limit){
         try{return api.playback(session.client(profile),boundAccess(profile,binding),limit);}catch(Exception e){throw new IllegalStateException("Trakt playback unavailable",e);}
+    }
+    @Override public PlaybackCheckpoint resolvePlayback(String profile,String binding,PlaybackCheckpoint checkpoint,String title,Long aired){
+        try{return api.resolvePlayback(session.client(profile),boundAccess(profile,binding),checkpoint,title,aired);}catch(Exception e){throw new IllegalStateException("Trakt episode resolution unavailable",e);}
     }
     @Override public boolean savePlayback(String profile,String binding,PlaybackCheckpoint checkpoint){
         try{return api.savePlayback(session.client(profile),boundAccess(profile,binding),checkpoint);}catch(Exception e){throw new IllegalStateException("Trakt playback sync unavailable",e);}

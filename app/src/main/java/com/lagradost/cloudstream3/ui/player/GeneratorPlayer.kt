@@ -182,7 +182,7 @@ class GeneratorPlayer : FullScreenPlayer() {
         val meta = currentMeta as? ResultEpisode ?: return
         val duration = player.getDuration() ?: return
         val position = player.getPosition() ?: return
-        com.lagradost.cloudstream3.tracking.PlaybackSync.capture(playbackSyncSession,meta,position,duration,force)
+        com.lagradost.cloudstream3.tracking.PlaybackSync.capture(playbackSyncSession,meta,position,duration,force,nextMeta as? ResultEpisode)
     }
 
     private var limitTitle = 0
@@ -1805,7 +1805,7 @@ class GeneratorPlayer : FullScreenPlayer() {
             currentMeta,
             nextMeta
         )
-        com.lagradost.cloudstream3.tracking.PlaybackSync.capture(playbackSyncSession,currentMeta as? ResultEpisode,position,duration,false)
+        com.lagradost.cloudstream3.tracking.PlaybackSync.capture(playbackSyncSession,currentMeta as? ResultEpisode,position,duration,false,nextMeta as? ResultEpisode)
 
         var isOpVisible = false
         when (val meta = currentMeta) {
@@ -2296,7 +2296,7 @@ class GeneratorPlayer : FullScreenPlayer() {
         playbackProfile = DataStoreHelper.currentAccount
         playbackSyncSession = playbackProfile?.let { com.lagradost.cloudstream3.tracking.PlaybackSync.active(it) }
         val cloudArgs = savedInstanceState ?: arguments
-        cloudPercent = cloudArgs?.getDouble("cloudResumePercent",-1.0)?.takeIf { it.isFinite() && it>=1 && it<100 && playbackSyncSession != null && cloudArgs.getString("cloudResumeBinding") == playbackSyncSession?.binding }
+        cloudPercent = cloudArgs?.getDouble("cloudResumePercent",-1.0)?.takeIf { it.isFinite() && it>=0 && it<100 && playbackSyncSession != null && cloudArgs.getString("cloudResumeBinding") == playbackSyncSession?.binding }
         cloudSeekId = cloudArgs?.getInt("cloudResumeId")?.takeIf { cloudArgs.containsKey("cloudResumeId") }
         sync = ViewModelProvider(this)[SyncViewModel::class.java]
 

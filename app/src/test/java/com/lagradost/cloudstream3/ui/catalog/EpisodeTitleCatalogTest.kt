@@ -95,4 +95,19 @@ class EpisodeTitleCatalogTest {
         assertEquals("New chapter",parsed[1].metadata(2 to 1,"it").title)
         assertNull(parsed[1].localized("it"))
     }
+
+    @Test fun trackerFillersAndLocalizedDescriptionsFollowCanonicalIdentityNotLocalNumber() {
+        val row = EpisodeTitleCatalog.Record(14,1,14,mapOf("en" to "A particular case"),null)
+        val ids = mapOf("mal" to "235","tvdb" to "72454","imdb" to "tt0131179")
+        val result = EpisodeTitleCatalog.AnimeResult(mapOf((1 to 15) to EpisodeTitleCatalog.Match(row,true)),null,listOf(row),ids)
+        val target = TrackingTitle("Fixture",TrackingKind.ANIME,1996,ids)
+        val ep = local(14).copy(title="A particular case",overview="Trama italiana")
+        assertEquals(setOf(1 to 14),EpisodeTitleCatalog.trackerFillers(result,target,listOf(ep),setOf(14)))
+        assertTrue(EpisodeTitleCatalog.trackerFillers(result,target.copy(ids=mapOf("tvdb" to "99")),listOf(ep),setOf(14)).isEmpty())
+        val localized = EpisodeTitleCatalog.localizedSourceEpisodes(result,target,setOf(1 to 15),listOf(ep))
+        assertEquals("Trama italiana",localized[1 to 15]?.overview)
+        assertEquals(15,localized[1 to 15]?.episode)
+        assertTrue(EpisodeTitleCatalog.localizedSourceEpisodes(result,target,setOf(1 to 14),listOf(ep)).isEmpty())
+        assertTrue(EpisodeTitleCatalog.localizedSourceEpisodes(result,target,setOf(1 to 15),listOf(ep,ep)).isEmpty())
+    }
 }

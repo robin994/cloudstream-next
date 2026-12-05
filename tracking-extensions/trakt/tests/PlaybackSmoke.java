@@ -14,6 +14,7 @@ public class PlaybackSmoke {
         TraktApi.Transport mock=(auth,path,client,token,data)->{
             calls.add(path);
             if(path.startsWith("/sync/playback?"))return new TraktApi.Reply(200,records[0].toString(),0,1);
+            if(path.equals("/shows/456/seasons?extended=full,episodes"))return new TraktApi.Reply(200,"[{\"number\":2,\"episodes\":[{\"number\":3}]}]",0);
             if(path.equals("/shows/456/seasons/2/episodes/3"))return new TraktApi.Reply(200,episode.toString(),0);
             if(path.equals("/scrobble/pause")){
                 boolean isMovie=data.has("movie");JSONObject row=new JSONObject().put("id",42).put("type",isMovie?"movie":"episode").put("paused_at","2026-12-04T15:00:00.000Z").put("progress",data.getDouble("progress"));

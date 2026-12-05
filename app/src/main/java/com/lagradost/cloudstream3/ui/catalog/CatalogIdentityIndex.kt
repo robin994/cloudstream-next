@@ -36,4 +36,7 @@ internal class CatalogIdentityIndex<T> {
         }
         return items.getOrNull(first)?.value
     }
+
+    fun findAll(media: TrackingTitle): List<T> = keys(media).flatMap { buckets[it].orEmpty() }.distinct().sorted()
+        .mapNotNull { position -> items[position].takeIf { CatalogIdentity.same(it.media,media) }?.value }
 }

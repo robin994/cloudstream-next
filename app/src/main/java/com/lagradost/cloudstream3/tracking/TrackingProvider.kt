@@ -29,3 +29,9 @@ interface PlaybackSyncProvider : TrackingProvider {
     fun savePlayback(profileId: String, accountKey: String, checkpoint: PlaybackCheckpoint): Boolean
     fun removePlayback(profileId: String, accountKey: String, remoteId: String): Boolean
 }
+
+/** Optional resolution of source-specific episode numbering before comparing or writing checkpoints. */
+interface PlaybackCoordinateProvider : PlaybackSyncProvider {
+    fun resolvePlayback(profileId: String, accountKey: String, checkpoint: PlaybackCheckpoint,
+                        episodeTitle: String?, firstAiredMs: Long?): PlaybackCheckpoint?
+}

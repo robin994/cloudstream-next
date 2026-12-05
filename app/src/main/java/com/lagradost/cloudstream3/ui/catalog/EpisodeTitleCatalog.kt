@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
 import com.lagradost.cloudstream3.TrackerType
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata
 import com.lagradost.cloudstream3.tracking.TrackingTitle
+import com.lagradost.cloudstream3.utils.FillerEpisodeCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -198,7 +199,15 @@ internal object EpisodeTitleCatalog {
             found?.aniId?.takeIf { it.toIntOrNull()?.let { n -> n > 0 } == true }?.let { ids["anilist_id"] = it }
         }
         val explicit = AnimeEpisodeIdentity.explicit(page)
-        val first = ids.entries.firstOrNull() ?: return@withContext AnimeResult(emptyMap(),explicit)
+        if (ids.isEmpty()) return@withContext AnimeResult(emptyMap(),explicit)
+        val series = animeSeries(ids)
+        val matches = matchAnime(local,series.records,explicit,System.currentTimeMillis())
+        val verified = matches.filterValues { it.verifiedOrder }.mapNotNull { (coordinate,match) -> match.record.absolute?.let { coordinate to it } }.toMap()
+        AnimeResult(matches,explicit ?: AnimeEpisodeIdentity(verified),series.records,series.ids)
+    }
+
+    private fun animeSeries(ids: Map<String,String>): AnimeSeries {
+        val first = ids.entries.firstOrNull() ?: return AnimeSeries(emptyList(),emptyMap())
         val cacheKey = "anizip:$ids"
         val now = System.currentTimeMillis()
         val series = synchronized(animeCache) { animeCache[cacheKey]?.takeIf { it.expires > now }?.series } ?: run {
@@ -209,9 +218,52 @@ internal object EpisodeTitleCatalog {
             synchronized(animeCache) { animeCache[cacheKey] = CachedAnime(fresh,now + if (records.isEmpty()) 30_000L else 6*60*60_000L) }
             fresh
         }
-        val matches = matchAnime(local,series.records,explicit,System.currentTimeMillis())
-        val verified = matches.filterValues { it.verifiedOrder }.mapNotNull { (coordinate,match) -> match.record.absolute?.let { coordinate to it } }.toMap()
-        AnimeResult(matches,explicit ?: AnimeEpisodeIdentity(verified),series.records,series.ids)
+        return series
+    }
+
+    private fun canonicalIds(ids: Map<String,String>): Map<String,String> = buildMap {
+        ids["mal"]?.takeIf { it.matches(Regex("[1-9][0-9]*")) }?.let { put("mal_id",it) }
+        ids["anilist"]?.takeIf { it.matches(Regex("[1-9][0-9]*")) }?.let { put("anilist_id",it) }
+    }
+
+    /** Resolve public anime identifiers before querying a tracker-only detail page. */
+    suspend fun crossReference(media: TrackingTitle): TrackingTitle = withContext(Dispatchers.IO) {
+        val known = runCatching { FillerEpisodeCheck.canonicalMedia(media.ids)?.ids }.getOrNull().orEmpty()
+        val lookup = canonicalIds(media.ids + known)
+        val verified = if (lookup.isNotEmpty() && known.keys.none { it in setOf("imdb","tmdb","tvdb") }) animeSeries(lookup).ids else emptyMap()
+        val ids = known + verified
+        if (media.ids.keys.intersect(ids.keys).any { media.ids[it] != ids[it] }) media
+        else media.copy(ids=ids + media.ids)
+    }
+
+    internal fun trackerFillers(result: AnimeResult, target: TrackingTitle, episodes: Collection<CatalogEpisodeMetadata>, canonicalFillers: Set<Int>): Set<Pair<Int,Int>> =
+        episodes.mapNotNull { ep ->
+            val coordinate = CatalogCoordinates(ep.season,ep.episode)
+            val row = trackerRecord(result,target,coordinate,CatalogEpisodeHint(listOfNotNull(ep.title),ep.firstAiredMs))
+            (ep.season to ep.episode).takeIf { row?.absolute?.let { it in canonicalFillers } == true }
+        }.toSet()
+
+    suspend fun trackerFillers(media: TrackingTitle, episodes: Collection<CatalogEpisodeMetadata>): Set<Pair<Int,Int>> = withContext(Dispatchers.IO) {
+        val canonical = runCatching { FillerEpisodeCheck.canonicalMedia(media.ids) }.getOrNull() ?: return@withContext emptySet()
+        if (canonical.fillers.isEmpty()) return@withContext emptySet()
+        val series = animeSeries(canonicalIds(canonical.ids))
+        if (series.records.isEmpty()) return@withContext emptySet()
+        trackerFillers(AnimeResult(emptyMap(),null,series.records,series.ids),media,episodes,canonical.fillers)
+    }
+
+    /** Translate tracker season numbers back to the verified local edition. */
+    internal fun localizedSourceEpisodes(order: AnimeResult, target: TrackingTitle, coordinates: Set<Pair<Int,Int>>,
+                                         rows: List<CatalogEpisodeMetadata>): Map<Pair<Int,Int>,CatalogEpisodeMetadata> {
+        val requested = order.matches.filterKeys { it in coordinates }.values.mapNotNull { it.record.absolute }.toSet()
+        return rows.mapNotNull { ep ->
+            if (ep.title.isNullOrBlank() && ep.overview.isNullOrBlank()) return@mapNotNull null
+            val record = trackerRecord(order,target,CatalogCoordinates(ep.season,ep.episode),CatalogEpisodeHint(listOfNotNull(ep.title),ep.firstAiredMs))
+                ?.takeIf { it.absolute in requested } ?: return@mapNotNull null
+            val local = sourceCoordinate(order,record,null) ?: return@mapNotNull null
+            val coordinate = local.season to local.episode
+            if (coordinate !in coordinates) return@mapNotNull null
+            coordinate to ep.copy(season=local.season,episode=local.episode)
+        }.groupBy({ it.first },{ it.second }).mapNotNull { (key,values) -> values.singleOrNull()?.let { key to it } }.toMap()
     }
 
     internal fun parseTv(rows: JsonArray): List<Record> = rows.mapNotNull { value ->

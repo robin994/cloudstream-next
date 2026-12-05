@@ -27,4 +27,13 @@ class EpisodeMetadataTest {
         val local = CatalogEpisodeMetadata(1,2,"Italian special part two",null,null,null,null,7*24*60*60*1000L)
         assertEquals(local,EpisodeMetadata.merge(local,remote,preferLocalizedTitle=true))
     }
+
+    @Test fun verifiedLocalizedOverviewTakesPriorityWithoutReplacingItalianTitle() {
+        val local = remote.copy(title="Titolo italiano",overview="English synopsis")
+        val translated = remote.copy(title=null,overview="Trama in italiano")
+        val merged = EpisodeMetadata.merge(local,translated,preferLocalizedOverview=true)
+        assertEquals("Titolo italiano",merged.title)
+        assertEquals("Trama in italiano",merged.overview)
+        assertEquals("English synopsis",EpisodeMetadata.merge(local,translated.copy(overview=null),preferLocalizedOverview=true).overview)
+    }
 }
