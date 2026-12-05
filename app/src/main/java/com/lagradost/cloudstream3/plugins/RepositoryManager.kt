@@ -131,6 +131,7 @@ object RepositoryManager {
 
     suspend fun parseRepoUrl(url: String): String? {
         val fixedUrl = url.trim()
+        RepositoryShortcuts.resolve(fixedUrl)?.let { return it }
         return if (fixedUrl.contains("^https?://".toRegex())) {
             fixedUrl
         } else if (fixedUrl.contains("^(cloudstreamrepo://)|(https://cs\\.repo/\\??)".toRegex())) {
