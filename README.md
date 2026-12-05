@@ -1,118 +1,144 @@
 # CloudStream Next
 
-CloudStream Next is an independent experimental redesign of [CloudStream](https://github.com/recloudstream/cloudstream), preserving its extension-based architecture.
+[![Download APK](https://img.shields.io/badge/Download-Android%20APK-007F73?logo=android&logoColor=white)](https://github.com/robin994/cloudstream-next/releases/download/next-latest/CloudstreamNext.apk)
+[![Release channel](https://img.shields.io/badge/Release-Alpha-orange)](https://github.com/robin994/cloudstream-next/releases/tag/next-latest)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-**⚠️ Warning: By default, this app doesn't provide any video sources; you have to install extensions to add functionality to the app.**
-[Download the latest CloudStream Next Android APK](https://github.com/robin994/cloudstream-next/releases/download/next-latest/CloudstreamNext.apk) (experimental alpha).
+**A modern, TV-first experience built on CloudStream.**
 
-For Downloader on Android TV or Fire TV, use the same permanent APK URL. The numeric Downloader code can be created through [AFTVnews](https://go.aftvnews.com/).
+CloudStream Next is an independent, open-source experimental fork of [CloudStream](https://github.com/recloudstream/cloudstream). It reimagines the interface for phones, tablets and televisions while retaining the original Android player and extension-based architecture.
 
-Starting with 0.10 Alpha, the distributed Android build checks this release at startup (unless update notifications are disabled). You can also check manually in Settings > Updates. Updates verify the APK digest before handing installation to Android; the previous 0.9 Alpha requires a one-time manual update.
+Next is currently in **alpha**. Expect occasional bugs and incomplete features. It is not an official release of the original CloudStream project.
 
-[![Discord](https://invidget.switchblade.xyz/5Hus6fM)](https://discord.gg/5Hus6fM)
+**Quick install:** [Download APK](https://github.com/robin994/cloudstream-next/releases/download/next-latest/CloudstreamNext.apk) · Downloader code: **[`3832890`](https://go.aftvnews.com/3832890)**
 
+## Screenshots
 
-## Table of Contents: 
-+ [About Us:](#about_us)
-+ [Installation Steps:](#install_rules)
-+ [Contributing:](#contributing)
-+ [Issues:](#issues)
-  + [Bugs Reports:](#bug_report)
-  + [Enhancement:](#enhancment)
-+ [Extension Development:](#extensions)
-+ [Language Support:](#languages)
-+ [Further Sources](#contact_and_sources)
+Actual screenshots from the Android TV alpha, with the Italian interface and optional Trakt integration enabled. Artwork, recommendations and guide data depend on the configured services and extensions.
 
+### For You — personalized home
 
-<a id="about_us"></a>
+![CloudStream Next personalized home with Trakt recommendations](docs/screenshots/home-trakt.jpg)
 
-## About us: 
+| Live TV programme guide | Integrated search |
+| --- | --- |
+| [![Electronic programme guide with channel numbers and programme timeline](docs/screenshots/tv-guide.jpg)](docs/screenshots/tv-guide.jpg) | [![Search with Trakt catalogue results](docs/screenshots/search.jpg)](docs/screenshots/search.jpg) |
+| **Title details and trailer** | **Localized episodes and season navigation** |
+| [![Redesigned title details with trailer and playback actions](docs/screenshots/title-details.jpg)](docs/screenshots/title-details.jpg) | [![Episode titles, artwork, episode ranges and numeric jump controls](docs/screenshots/episodes.jpg)](docs/screenshots/episodes.jpg) |
 
-**CloudStream is a media center that prioritizes and emphasizes complete freedom and flexibility for users and developers.** 
+### Personal library
 
-CloudStream is an extension-based multimedia player with tracking support. There are extensions to view videos from: 
+![Personal library with watch progress and library filters](docs/screenshots/library.jpg)
 
-+ [Librevox (audio-books)](https://librivox.org/) 
-+ [Youtube](https://www.youtube.com/)
-+ [Twitch](https://www.twitch.tv/)
-+ [iptv-org (A collection of publicly available IPTV (Internet Protocol television) channels from all over the world.)](https://github.com/iptv-org/iptv) 
-+ [nginx](https://nginx.org/)
-+ And more... 
+## Installation
 
+### Android phones and tablets
 
-**Please don't create illegal extensions or use any that host any copyrighted media.** For more details about our stance on the DMCA and EUCD, you can read about it on our organization: [reCloudStream](https://github.com/recloudstream)
+1. [Download the latest APK](https://github.com/robin994/cloudstream-next/releases/download/next-latest/CloudstreamNext.apk).
+2. Open the APK and allow installation from the downloading application if Android requests permission.
+3. Launch CloudStream Next and create a local profile. Configure trusted extensions and optional tracking services as needed.
 
-#### Important Copyright Note: 
+The Android build requires Android 6.0 (API 23) or later. It has a separate package ID from the official stable CloudStream application.
 
-Our documentation is unmaintained and open to contributions; therefore, apps and sources, extensions in recommended sources, and recommended apps are not officially moderated or endorsed by CloudStream; if you or another copyright owner identify an extension that breaches your copyright, please let us know. 
+### Android TV / Fire TV (Downloader)
 
+1. Install Downloader by AFTVnews on your device.
+2. Open Downloader, enter the numeric code below and select **Go**.
 
-#### Features:
-+ **AdFree**, No ads whatsoever
-+ No tracking/analytics
-+ Bookmarks
-+ Phone and TV support
-+ Chromecast
-+ Extension system for personal customization
+   **Downloader code: [`3832890`](https://go.aftvnews.com/3832890)**
 
+3. Download and install the APK. Allow installation from Downloader if prompted.
 
-<a id="install_rules"></a>
+The code points to the permanent APK URL, which you can also enter directly:
 
-## Installation: 
+   ```text
+   https://github.com/robin994/cloudstream-next/releases/download/next-latest/CloudstreamNext.apk
+   ```
 
-Our documentation provides the steps to install and configure CloudStream for your streaming needs.
+The same code and download URL can be reused for future releases.
 
-[Getting Started With CloudStream:](https://recloudstream.github.io/csdocs/)
+### Updating Next
 
-<a id="contributing"></a>
+Next checks for new Android builds at startup when update notifications are enabled. You can also use **Settings > Updates** to check manually. Android may require confirmation to install the downloaded APK.
 
-## Contributing:
-We **happily** accept any contributions to our project. To find out where you can start contributing towards the project, please look [at our issues tab](/cloudstream/issues)
+Only the latest downloadable build is kept on GitHub. The permanent download URL stays the same, and the updater checks the Android version code and APK SHA-256 digest. If upgrading from a build older than 0.10 Alpha, install the current APK manually once.
 
+See the [latest release notes](https://github.com/robin994/cloudstream-next/releases/tag/next-latest).
 
+## What's new in Next?
 
-<a id="issues"></a> 
- 
-### Issues: 
-While we **actively** accept issues and pull requests, we do require you fill out an [template](https://github.com/recloudstream/cloudstream/issues/new/choose) for issues. These include the following:
+### Redesigned interface
 
-<a id="bug_report"></a>
+- Streaming-style home screen with a cinematic trending carousel and personalized shelves.
+- Top navigation designed for TV remotes, with adaptive layouts for touch devices.
+- Separate For You, Sources, Discover, Search and Library experiences.
+- Modern title details, artwork, trailers where available, and quick playback actions.
+- Named local profiles with individual preferences, avatars, watch history and tracking accounts.
 
-- [Bug Report Template: ](https://github.com/recloudstream/cloudstream/issues/new?assignees=&labels=bug&projects=&template=application-bug.yml)
-  - For bug reports, we want as much info as possible, including your downloaded version of CloudeStream, device and updated version (if possible, current API),
-    expected behavior of the program, and the actual behavior that the program did, most importantly we require clear, reproducible steps of the bug. If your bug can't be       reproduced, it is unlikely we'll work on your issue.
-    
-<a id="enhancment"></a>
-  
-- [Feature Request Template: ](https://github.com/recloudstream/cloudstream/issues/new?assignees=&labels=enhancement&projects=&template=feature-request.yml)
-  - Before adding a feature request, please check to see if a feature request already has been requested.  
+### Discovery and playback
 
+- Search across installed sources and the selected metadata catalog, with catalog results clearly distinguished from playable source results.
+- Source-specific categories and media filters, including anime audio variants when supported.
+- Configurable preferred playback source and fallback order, with conservative title and episode matching.
+- Unified My List and Continue Watching shelves, with artwork and progress bars; empty personal shelves are hidden.
+- Release reminders and local Like/Dislike feedback for compatible catalog services.
 
-### Extensions:
- 
-**Further details on creating extensions for CloudStream are found in our documentation.**
+### Better series and anime navigation
 
-[Guide: For Extension Developers](https://recloudstream.github.io/csdocs/devs/gettingstarted/) 
+- Episode ranges and a remote-friendly numeric jump dialog for long-running series.
+- Previous and next arrows navigate across season boundaries without returning to the season selector.
+- Localized episode titles and available artwork from catalog services, AniZip and TVmaze.
+- Regional episode-number matching, including mapped editions of Detective Conan, and improved filler classification when reliable identity data is available.
+- Conversion between supported tracker and source episode coordinates without renumbering the source's native episodes.
 
-<a id="contact_and_sources"></a>
+### Live TV and programme guide
 
-## Further Sources: 
+- Dedicated TV tab with an electronic programme guide (EPG), channel numbers, programme details and remote-friendly scrolling.
+- Select a preferred compatible live TV extension in TV settings; the TV tab is hidden when no compatible source is selected.
+- Automatic guide selection based on channel country, with a fallback country and optional custom HTTPS XMLTV guide.
+- Numeric channel search and one-click channel selection. Guide coverage depends on the selected extension and available EPG data.
 
-As well as providing clear install steps, our [website](https://dweb.link/ipns/cloudstream.on.fleek.co/) includes a wide variety of other tools, such as: 
-- [Troubleshooting](https://recloudstream.github.io/csdocs/troubleshooting/)
-- [Further CloudStream Repositories](https://recloudstream.github.io/csdocs/repositories/) 
-- Set-Up for other devices, such as:
-  - [Android TV](https://recloudstream.github.io/csdocs/other-devices/tv/)
-  - [Windows](https://recloudstream.github.io/csdocs/other-devices/windows/)
-  - [Linux](https://recloudstream.github.io/csdocs/other-devices/linux/)
-- And more...
+### Optional Trakt integration
 
-<a id="languages"> </a>  
+- Trakt is included in the Android app; no separate tracking-extension download is required.
+- Personalized recommendations, trending titles, watchlist display, watch history and rating feedback with a connected account.
+- Experimental, opt-in cross-device playback checkpoints for recognized movies and episodes.
+- Replaceable tracking and catalog extension interfaces: Next is not tied to a single metadata service.
 
-### Supported languages:
+Local history remains available without a tracking account. Cross-device playback sync is experimental, especially for regional episode-number mappings; it does not synchronize all settings, extensions or credentials. Metadata and translations depend on provider coverage and availability.
 
-Even if you can't contribute to the code or documentation, we always look for those who can contribute to translation and language support. Your contribution is exceptionally appreciated; you can check our translation from the figure below. 
+## Extensions and content
 
-<a href="https://hosted.weblate.org/engage/cloudstream/">
-  <img src="https://hosted.weblate.org/widgets/cloudstream/-/app/multi-auto.svg" alt="Translation status" />
-</a>
+CloudStream Next is a media player and does not include video sources, IPTV subscriptions, movies or television programmes. Compatible extensions are installed separately. Only install extensions you trust and use sources and media you are authorized to access.
+
+The original Android extension SDK and plugin architecture are retained. Individual extension compatibility may vary. See the upstream [extension development documentation](https://recloudstream.github.io/csdocs/devs/gettingstarted/) and the [Next tracking extension documentation](docs/tracking-extensions.md).
+
+## Platforms and roadmap
+
+| Platform | Status |
+| --- | --- |
+| Android phone / tablet | Public alpha |
+| Android TV | Public alpha; remote-control navigation |
+| Fire TV | Android APK; device compatibility may vary |
+| macOS | Experimental local development host, not a complete player |
+| Windows / Linux | Planned desktop support |
+
+The project is progressively separating shared application logic from platform-specific UI and playback. Full desktop extension compatibility, native desktop playback, additional platform support and more complete cross-device synchronization remain future work.
+
+## Development and feedback
+
+Contributions and reproducible bug reports are welcome. Use the [CloudStream Next issue tracker](https://github.com/robin994/cloudstream-next/issues) for Next-specific feedback; please include the Next version, device model, Android version, steps to reproduce and expected/actual behaviour. Remove private account details and tokens from logs before sharing.
+
+- [Android build instructions](docs/android-build.md)
+- [Desktop development host](docs/desktop-build.md)
+- [Tracking and catalog extension API](docs/tracking-extensions.md)
+- [Manual release policy](docs/releases.md)
+- [Upstream CloudStream documentation](https://recloudstream.github.io/csdocs/)
+
+## Credits and license
+
+CloudStream Next builds on the work of the [reCloudStream team and contributors](https://github.com/recloudstream/cloudstream/graphs/contributors). Thanks to the original project for its player, extension ecosystem and open-source foundation.
+
+Next is independently maintained and is not affiliated with or endorsed by the upstream project or metadata services. Episode and programme metadata is provided by the configured services and available public metadata catalogs, including AniZip and [TVmaze](https://www.tvmaze.com/) (CC BY-SA). Third-party services and extensions are subject to their own terms and licenses.
+
+Distributed under the [GNU General Public License v3.0](LICENSE), with upstream notices retained.
