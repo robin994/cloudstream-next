@@ -22,7 +22,14 @@ object CatalogStore {
     private fun saved(profile: String) = getKey<Array<TrackingTitle>>(path(profile))?.toList().orEmpty()
     @Synchronized fun pending(profile: String) = getKey<Array<TrackingTitle>>(pendingPath(profile))?.toList().orEmpty()
     @Synchronized fun isPending(profile: String, media: TrackingTitle) = pending(profile).any { CatalogIdentity.same(it, media) }
-    @Synchronized fun list(profile: String): List<TrackingTitle> = saved(profile).filterNot { isPending(profile, it) || isExcluded(profile, it) }
+    internal data class Snapshot(val saved: List<TrackingTitle>, val pending: List<TrackingTitle>, val excluded: List<TrackingTitle>)
+    @Synchronized internal fun snapshot(profile: String) = Snapshot(saved(profile), pending(profile), hidden(profile))
+    @Synchronized fun list(profile: String): List<TrackingTitle> {
+        val snapshot = snapshot(profile)
+        val excluded = CatalogIdentityIndex<Unit>()
+        (snapshot.pending + snapshot.excluded).forEach { excluded.add(it, Unit) }
+        return snapshot.saved.filter { excluded.find(it) == null }
+    }
     @Synchronized fun contains(profile: String, media: TrackingTitle) = !isExcluded(profile, media) && (saved(profile) + remote[profile].orEmpty() + legacy(profile)).any { CatalogIdentity.same(it, media) }
     @Synchronized fun reserve(profile: String, media: TrackingTitle) {
         setKey(hiddenPath(profile), hidden(profile).filterNot { CatalogIdentity.same(it, media) }.toTypedArray())

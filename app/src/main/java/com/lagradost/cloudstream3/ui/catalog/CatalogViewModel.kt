@@ -26,6 +26,7 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,14 +47,37 @@ data class CatalogState(
     val remoteLibrary: CatalogLibrarySnapshot = CatalogLibrarySnapshot(),
     val cloudResume: List<PlaybackCheckpoint> = emptyList(),
     val resumeTimes: Map<Int,Long> = emptyMap(),
-)
+) {
+    // Prepared on the worker before observers render this immutable snapshot.
+    internal var projection: PersonalLibrary? = null
+}
 
 class CatalogViewModel : ViewModel() {
     private val _personal = MutableLiveData(true)
     val personal: LiveData<Boolean> = _personal
     fun selectPersonal(value: Boolean) { if (_personal.value != value) _personal.value = value }
     private val _state = MutableLiveData(CatalogState())
-    val state: LiveData<CatalogState> = _state
+    private val _renderState = MutableLiveData(CatalogState())
+    val state: LiveData<CatalogState> = _renderState
+    private var projectionJob: Job? = null
+
+    private fun publish(next: CatalogState) {
+        _state.value = next
+        projectionJob?.cancel()
+        if (_renderState.value?.profile != next.profile) {
+            // Never display the preceding profile while its replacement is computed.
+            val empty = CatalogState(profile = next.profile, providerName = next.providerName, connected = next.connected)
+            empty.projection = PersonalLibrary(empty, CatalogStore.Snapshot(emptyList(), emptyList(), emptyList()))
+            _renderState.value = empty
+        }
+        projectionJob = viewModelScope.launch {
+            val projection = withContext(Dispatchers.IO) { PersonalLibrary(next) }
+            if (_state.value === next && DataStoreHelper.currentAccount == next.profile) {
+                next.projection = projection
+                _renderState.value = next
+            }
+        }
+    }
     private var provider: TrackingProvider? = null
     private var sessionProfile: String? = null
     private var generation = 0
@@ -86,7 +110,7 @@ class CatalogViewModel : ViewModel() {
             CatalogStore.setRemote(profile, emptyList())
             provider = active
             sessionProfile = identity
-            _state.value = CatalogState(profile = profile, providerName = active?.name, connected = active != null)
+            publish(CatalogState(profile = profile, providerName = active?.name, connected = active != null))
         }
         if (force) artworkAttempts.clear()
         PlaybackSync.request(profile)
@@ -104,7 +128,7 @@ class CatalogViewModel : ViewModel() {
                     try {
                         val library = withContext(Dispatchers.IO) { active.librarySnapshot(identity,1000) }
                         if (DataStoreHelper.currentAccount == profile && sessionProfile == identity && provider === active && TrackingRegistry.active(profile) === active)
-                            _state.value = _state.value?.copy(remoteLibrary=library)
+                            _state.value?.let { if (it.remoteLibrary != library) publish(it.copy(remoteLibrary=library)) }
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { /* retain local collections */ }
                 }
             }
@@ -122,7 +146,7 @@ class CatalogViewModel : ViewModel() {
         val requested = (existing.loading + pending).toList()
         job?.cancel()
         val epoch = ++generation
-        _state.value = existing.copy(providerName = active.name, connected = true, loading = requested.toSet(), failures = existing.failures - requested.toSet())
+        publish(existing.copy(providerName = active.name, connected = true, loading = requested.toSet(), failures = existing.failures - requested.toSet()))
         job = viewModelScope.launch {
             for (section in requested) {
                 val result = try {
@@ -135,7 +159,7 @@ class CatalogViewModel : ViewModel() {
                 catch (e: Exception) { Result.failure(e) }
                 if (epoch != generation || TrackingRegistry.active(profile) !== active || DataStoreHelper.currentAccount != profile) return@launch
                 val state = _state.value ?: return@launch
-                _state.value = result.fold({ entries ->
+                publish(result.fold({ entries ->
                     fresh[section] = android.os.SystemClock.elapsedRealtime()
                     if (section == CatalogSection.WATCHLIST) CatalogStore.setRemote(profile, entries.map { it.media })
                     state.copy(sections = state.sections + (section to entries), loading = state.loading - section, failures = state.failures - section)
@@ -143,7 +167,7 @@ class CatalogViewModel : ViewModel() {
                     // Do not retry failed endpoints on every resume. Explicit refresh is available.
                     fresh[section] = android.os.SystemClock.elapsedRealtime()
                     state.copy(loading = state.loading - section, failures = state.failures + section)
-                })
+                }))
             }
         }
     }
@@ -152,6 +176,8 @@ class CatalogViewModel : ViewModel() {
         val profile = DataStoreHelper.currentAccount
         localJob?.cancel()
         localJob = viewModelScope.launch {
+            // Several profile, bookmark and resume observers fire together on entry.
+            delay(60)
             val snapshot = withContext(Dispatchers.IO) {
                 val statuses = DataStoreHelper.getAllBookmarkedData().sortedByDescending { it.latestUpdatedTime }
                     .groupBy { it.id?.let(DataStoreHelper::getResultWatchState) ?: WatchType.NONE }
@@ -164,9 +190,9 @@ class CatalogViewModel : ViewModel() {
             }
             if (DataStoreHelper.currentAccount != profile) return@launch
             val state = _state.value?.takeIf { it.profile == profile } ?: CatalogState(profile)
-            _state.value = state.copy(saved = snapshot.saved, bookmarks = snapshot.bookmarks, resume = snapshot.resume,
+            publish(state.copy(saved = snapshot.saved, bookmarks = snapshot.bookmarks, resume = snapshot.resume,
                 statuses = snapshot.statuses, favorites = snapshot.favorites, opinions = snapshot.opinions, cloudResume = snapshot.cloudResume, resumeTimes = snapshot.resumeTimes,
-                history = (snapshot.history + remoteHistory.takeIf { sessionProfile == TrackingRegistry.identity(profile) }.orEmpty()).sortedByDescending { it.watchedAtMs })
+                history = (snapshot.history + remoteHistory.takeIf { sessionProfile == TrackingRegistry.identity(profile) }.orEmpty()).sortedByDescending { it.watchedAtMs }))
             recoverResumeArtwork(profile,snapshot.resume.filterIsInstance<DataStoreHelper.ResumeWatchingResult>())
         }
     }
@@ -194,7 +220,7 @@ class CatalogViewModel : ViewModel() {
             }
             // Publish any recovered images, but don't recurse while this job is still active.
             if (changed && DataStoreHelper.currentAccount == profile && TrackingRegistry.identity(profile) == identity) {
-                _state.value = _state.value?.takeIf { it.profile == profile }?.copy() ?: return@launch
+                publish(_state.value?.takeIf { it.profile == profile }?.copy() ?: return@launch)
             }
         }
     }

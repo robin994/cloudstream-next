@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3.utils
 
 import android.graphics.Bitmap
+import android.content.res.Configuration
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -38,14 +39,18 @@ object ImageLoader {
     private const val TAG = "CoilImgLoader"
     internal fun buildImageLoader(context: PlatformContext): ImageLoader {
         val isBrokenHardware = hasPotentialBrokenHardware()
+        val isTv = context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
         return ImageLoader.Builder(context)
-            .crossfade(200)
+            .crossfade(if (isTv) 0 else 200)
             .allowHardware(SDK_INT >= 28 && !isBrokenHardware)
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
             .memoryCache {
-                MemoryCache.Builder().maxSizePercent(context, 0.1)//10 % of heap for mem-cache
-                    .strongReferencesEnabled(false)
+                MemoryCache.Builder().apply {
+                    // Bound TV memory while retaining recently visible posters for back navigation.
+                    if (isTv) maxSizeBytes(24L * 1024 * 1024) else maxSizePercent(context, 0.1)
+                    strongReferencesEnabled(isTv)
+                }
                     .build()
             }
             .diskCache {
@@ -67,15 +72,15 @@ object ImageLoader {
                 if (isBrokenHardware) { // coil will auto choose optimal config on modern device
                     bitmapConfig(Bitmap.Config.ARGB_8888)
                 }
-                setupCoilLogger()
+                setupCoilLogger(verbose = BuildConfig.DEBUG && !isTv)
             }
             .build()
     }
 
     /** DebugLogger on debug builds which won't slow down release builds & use EventListener for
     Errors on release builds. **/
-    internal fun ImageLoader.Builder.setupCoilLogger() {
-        if (BuildConfig.DEBUG) {
+    internal fun ImageLoader.Builder.setupCoilLogger(verbose: Boolean = BuildConfig.DEBUG) {
+        if (verbose) {
             logger(DebugLogger())
         } else {
             eventListener(object : EventListener() {

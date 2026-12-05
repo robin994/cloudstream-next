@@ -97,6 +97,7 @@ class CatalogPage(
     } }
     private var heroItems: List<CatalogEntry> = emptyList()
     private var heroIndex = 0
+    private var heroImageUrl: String? = null
     private val heroEmpty = label(18f, fg, true)
     private val heroControls = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val heroPrev = buttonText("‹") { cycle(-1) }.apply { contentDescription = context.getString(R.string.next_catalog_prev) }
@@ -244,11 +245,20 @@ class CatalogPage(
         heroTitle.isVisible = item != null
         heroDescription.isVisible = !item?.overview.isNullOrBlank()
         if (item == null) {
-            heroImage.loadImage(null as String?)
+            if (heroImageUrl != null) {
+                heroImageUrl = null
+                heroImage.loadImage(null as String?)
+                heroImage.setImageDrawable(null)
+            }
             heroEmpty.text = context.getString(messageFor(CatalogSection.TRENDING))
             return
         }
-        heroImage.loadImage(item.backdropUrl ?: item.media.posterUrl)
+        val url = item.backdropUrl ?: item.media.posterUrl
+        if (heroImageUrl != url) {
+            heroImageUrl = url
+            heroImage.loadImage(url)
+            if (url == null) heroImage.setImageDrawable(null)
+        }
         heroTitle.text = item.media.title
         heroDescription.text = item.overview
         val profile = DataStoreHelper.currentAccount
@@ -258,6 +268,7 @@ class CatalogPage(
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
     }
     private inner class Shelf(title: Int, private val upcoming: Boolean, private val hideWhenEmpty: Boolean, private val grid: Boolean = false, private val resumeShelf: Boolean = false) {
+        private var lastSubmitted: List<CatalogCard>? = null
         val heading = label(21f, fg, true).apply { setText(title); setPadding(0, dp(18), 0, dp(8)) }
         val empty = label(14f, sub).apply { setPadding(0, dp(6), 0, dp(12)) }
         val adapter = CardAdapter(upcoming, grid, resumeShelf)
@@ -290,7 +301,10 @@ class CatalogPage(
             recycler.isVisible = populated
             empty.isVisible = !populated && !hideWhenEmpty
             empty.setText(message)
-            adapter.submitList(items)
+            if (lastSubmitted != items) {
+                lastSubmitted = items
+                adapter.submitList(items)
+            }
             // Removing the final focused card must not strand TV focus on a now-hidden shelf.
             if (recoverFocus) body.doOnNextLayout {
                 if (isShown && hasWindowFocus() && (findFocus() == null || findFocus() === this@CatalogPage)) requestEntryFocus()
@@ -311,12 +325,12 @@ class CatalogPage(
         sourceLabel.text = state.providerName?.let { context.getString(R.string.next_catalog_data_from, it) } ?: context.getString(R.string.next_catalog_local_only)
         filterButtons.forEach { (kind, view) -> view.isSelected = kindFilter == kind; view.alpha = if (kindFilter == kind) 1f else .7f }
         fun entries(section: CatalogSection) = state.sections[section].orEmpty().filter { kindFilter == null || it.media.kind == kindFilter }.map { CatalogCard(it) }
-        val personal = PersonalLibrary(state)
+        val personal = if (discover) null else state.projection ?: PersonalLibrary(state)
         if (libraryMode) {
+            requireNotNull(personal)
             val tabs = mapOf("watching" to personal.watching, "completed" to personal.completed, "favorites" to personal.favorites,
                 "mine" to personal.mine, "onhold" to personal.onHold, "dropped" to personal.dropped, "history" to personal.history, "pending" to personal.pending)
-            val all = personal.unique(tabs.values.flatten())
-            val items = if (libraryTab == "all") all else tabs[libraryTab].orEmpty()
+            val items = if (libraryTab == "all") personal.all else tabs[libraryTab].orEmpty()
             libraryButtons.forEach { (key, button) ->
                 button.isSelected = key == libraryTab; button.alpha = if (key == libraryTab) 1f else .65f
             }
@@ -325,6 +339,7 @@ class CatalogPage(
             return
         }
         if (!discover) {
+            requireNotNull(personal)
             if (!embeddedPersonal) {
                 val nextHero = state.sections[CatalogSection.TRENDING].orEmpty().take(10)
                 val oldKey = heroItems.getOrNull(heroIndex)?.media?.let(CatalogIdentity::key)

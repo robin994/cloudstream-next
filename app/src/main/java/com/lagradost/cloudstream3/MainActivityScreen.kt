@@ -14,6 +14,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -23,8 +24,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import com.lagradost.cloudstream3.mvvm.getStackTracePretty
-import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.settings.ApkUpdater
 import com.lagradost.cloudstream3.ui.settings.GithubReleases
 import com.lagradost.cloudstream3.ui.settings.GithubReleases.APK_CONTENT_TYPE
@@ -49,8 +53,6 @@ import com.lagradost.cloudstream4.viewmodels.GithubViewModel
 import com.mihon.material.padding
 
 object MainActivityScreen : Screen {
-    private var hasSearchedForUpdate: Boolean = false
-
     @Composable
     fun githubViewModel(): GithubViewModel? {
         // By having the ComponentActivity as the owner we can have a singleton viewmodel
@@ -70,13 +72,7 @@ object MainActivityScreen : Screen {
                 updater = ApkUpdater,
                 repository = GithubReleases,
                 installedVersionCode = BuildConfig.VERSION_CODE,
-            ).apply {
-                /** Only search once per session when not in safe mode */
-                if (!hasSearchedForUpdate && !PluginManager.isSafeMode()) {
-                    hasSearchedForUpdate = true
-                    onAction(AutoSearchForUpdate)
-                }
-            }
+            )
         }
     }
 
@@ -88,6 +84,14 @@ object MainActivityScreen : Screen {
     @Composable
     fun GithubView() {
         val updateViewModel = githubViewModel() ?: return
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(updateViewModel, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // Do not compete with the first home layout; recovery updates also work in safe mode.
+                delay(1200)
+                updateViewModel.onAction(AutoSearchForUpdate)
+            }
+        }
         val state by updateViewModel.state.collectAsState()
         GithubState(state, updateViewModel::onAction)
     }
@@ -108,7 +112,7 @@ object MainActivityScreen : Screen {
                 if (!dialog.isFromUser) return
 
                 cancelable = true
-                title = stringResource(R.string.download_failed)
+                title = stringResource(if (state.installing) R.string.download_failed else R.string.next_update_check_failed)
                 body = { Text(text = state.error.getStackTracePretty()) }
                 confirmButton = {
                     WhiteButton(text = stringResource(R.string.check_for_update), onClick = {

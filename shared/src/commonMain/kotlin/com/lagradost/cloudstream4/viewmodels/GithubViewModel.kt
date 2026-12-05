@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lagradost.cloudstream3.mvvm.safe
+import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream4.AppSettings
 import com.lagradost.cloudstream4.state.ActionHandler
@@ -13,6 +14,9 @@ import com.lagradost.cloudstream4.state.StateContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.minutes
 
 @Immutable
 data class GithubState(
@@ -21,7 +25,7 @@ data class GithubState(
 
 @Immutable
 sealed class GithubUpdateDialogState {
-    data class Error(val error: Throwable) : GithubUpdateDialogState()
+    data class Error(val error: Throwable, val installing: Boolean = false) : GithubUpdateDialogState()
     data class DownloadProgress(val progress: Long, val total: Long?) : GithubUpdateDialogState()
     object Loading : GithubUpdateDialogState()
     object NoUpdateFound : GithubUpdateDialogState()
@@ -167,11 +171,12 @@ class GithubViewModel(
 ) : ViewModel(), StateContainer<GithubState> by DefaultStateContainer(GithubState()),
     ActionHandler<GithubAction> {
     private val updateDispatcher = SingleActiveQuery(Dispatchers.IO)
+    private var lastAutoCheck: TimeMark? = null
 
     override fun onAction(action: GithubAction) {
         when (action) {
             GithubAction.SearchForUpdate -> {
-                ioSafe {
+                viewModelScope.launch {
                     searchForUpdate(prerelease = isPrerelease, fromUser = true)
                 }
             }
@@ -188,10 +193,14 @@ class GithubViewModel(
             }
 
             GithubAction.AutoSearchForUpdate -> {
-                if (!isDebug && settings.updates.showAppUpdates.get()) {
-                    ioSafe {
-                        searchForUpdate(prerelease = isPrerelease, fromUser = false)
-                    }
+                viewModelScope.launch {
+                    if (isDebug || !settings.updates.showAppUpdates.get()) return@launch
+                    val dialog = state.value.dialog
+                    if (dialog?.isFromUser == true || dialog?.state is GithubUpdateDialogState.UpdateFound ||
+                        dialog?.state is GithubUpdateDialogState.Loading || dialog?.state is GithubUpdateDialogState.DownloadProgress) return@launch
+                    if (lastAutoCheck?.elapsedNow()?.let { it < 5.minutes } == true) return@launch
+                    lastAutoCheck = TimeSource.Monotonic.markNow()
+                    searchForUpdate(prerelease = isPrerelease, fromUser = false)
                 }
             }
 
@@ -200,7 +209,7 @@ class GithubViewModel(
             }
 
             is GithubAction.Update -> {
-                ioSafe {
+                viewModelScope.launch {
                     updateState { copy(dialog = dialog?.copy(isFromUser = true)) }
                     installUpdate(action.file.downloadUrl, action.file.digest)
                 }
@@ -209,7 +218,7 @@ class GithubViewModel(
     }
 
     /** Cancel the old update, and catch possible errors from the block and show as a new state */
-    private suspend fun dispatchUpdate(block: /* @Throws */ suspend () -> Unit) {
+    private suspend fun dispatchUpdate(installing: Boolean = false, block: /* @Throws */ suspend () -> Unit) {
         updateDispatcher.launch {
             try {
                 block()
@@ -218,15 +227,16 @@ class GithubViewModel(
                 if (!isActive) {
                     return@launch
                 }
+                logError(t)
                 // Otherwise we display the error
                 updateState {
-                    copy(dialog = dialog?.copy(state = GithubUpdateDialogState.Error(t)))
+                    copy(dialog = dialog?.copy(state = GithubUpdateDialogState.Error(t, installing)))
                 }
             }
         }
     }
 
-    private suspend fun installUpdate(url: String, digestPair: String?) = dispatchUpdate {
+    private suspend fun installUpdate(url: String, digestPair: String?) = dispatchUpdate(installing = true) {
         updater.update(
             settings = settings,
             url = url,

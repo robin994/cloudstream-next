@@ -7,6 +7,7 @@ import com.lagradost.cloudstream4.viewmodels.GithubFile
 import com.lagradost.cloudstream4.viewmodels.GithubRepository
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.FileNotFoundException
 
 object GithubReleases : GithubRepository {
@@ -25,12 +26,9 @@ object GithubReleases : GithubRepository {
     @Serializable
     private data class GithubRelease(
         @JsonProperty("tag_name") @SerialName("tag_name") val tagName: String, // Version code
-        @JsonProperty("body") @SerialName("body") val body: String, // Description
+        @JsonProperty("body") @SerialName("body") val body: String? = null,
         @JsonProperty("assets") @SerialName("assets") val assets: List<GithubAsset>,
-        @JsonProperty("target_commitish") @SerialName("target_commitish") val targetCommitish: String, // Branch
-        @JsonProperty("prerelease") @SerialName("prerelease") val prerelease: Boolean,
-        @JsonProperty("node_id") @SerialName("node_id") val nodeId: String,
-        @JsonProperty("created_at") @SerialName("created_at") val createdAt: String, // YYYY-MM-DDTHH:MM:SSZ
+        @JsonProperty("draft") @SerialName("draft") val draft: Boolean = false,
     )
 
     @Serializable
@@ -52,7 +50,12 @@ object GithubReleases : GithubRepository {
     const val APK_CONTENT_TYPE = "application/vnd.android.package-archive"
     val isDistributionBuild: Boolean get() = BuildConfig.APPLICATION_ID == "com.lagradost.cloudstream3.debug"
 
-    private val defaultHeaders = mapOf("Accept" to "application/vnd.github.v3+json")
+    private val defaultHeaders = mapOf(
+        "Accept" to "application/vnd.github+json",
+        "Cache-Control" to "no-cache, no-store, max-age=0",
+        "Pragma" to "no-cache",
+    )
+    private val releaseJson = Json { ignoreUnknownKeys = true }
 
     @Throws
     override suspend fun getSha(
@@ -62,7 +65,9 @@ object GithubReleases : GithubRepository {
     ): String {
         return app.get(
             url = "https://api.github.com/repos/$userName/$repository/git/ref/tags/$tag",
-            headers = defaultHeaders
+            headers = defaultHeaders,
+            cacheTime = 0,
+            timeout = 15,
         ).parsed<GithubTag>().githubObject.sha
     }
 
@@ -78,15 +83,22 @@ object GithubReleases : GithubRepository {
         require(userName == APK_USERNAME && repository == APK_REPOSITORY && prereleaseTag == APK_PRERELEASE)
         val latestReleaseUrl = "https://api.github.com/repos/$APK_USERNAME/$APK_REPOSITORY/releases/tags/$APK_PRERELEASE"
 
-        val latestRelease = app.get(
+        val response = app.get(
             url = latestReleaseUrl,
-            headers = defaultHeaders
-        ).parsed<GithubRelease>()
+            headers = defaultHeaders,
+            cacheTime = 0,
+            timeout = 15,
+        )
+        check(response.isSuccessful) { "GitHub update check failed (HTTP ${response.code})" }
+        return parseRelease(response.text, contentType)
+    }
 
-        // Find the first correct asset, given that we might have other binaries we release in the same version
-        require(latestRelease.tagName == APK_PRERELEASE)
+    internal fun parseRelease(body: String, contentType: String = APK_CONTENT_TYPE): GithubFile {
+        val latestRelease = releaseJson.decodeFromString<GithubRelease>(body)
+        require(latestRelease.tagName == APK_PRERELEASE && !latestRelease.draft) { "Invalid update release" }
         val foundAsset = latestRelease.assets.singleOrNull { asset ->
-            asset.name == NextUpdateMetadata.APK_NAME && asset.contentType == contentType && asset.state == "uploaded"
+            asset.name == NextUpdateMetadata.APK_NAME && asset.size > 0 &&
+                asset.contentType in setOf(contentType, "application/octet-stream") && asset.state == "uploaded"
         }
 
         if (foundAsset == null) {
@@ -99,7 +111,7 @@ object GithubReleases : GithubRepository {
             digest = foundAsset.digest,
             downloadUrl = foundAsset.browserDownloadUrl,
             displayName = metadata.versionName,
-            changeLog = latestRelease.body,
+            changeLog = latestRelease.body.orEmpty(),
             tagName = latestRelease.tagName,
             nodeId = foundAsset.nodeId ?: requireNotNull(foundAsset.digest),
             versionCode = metadata.versionCode,

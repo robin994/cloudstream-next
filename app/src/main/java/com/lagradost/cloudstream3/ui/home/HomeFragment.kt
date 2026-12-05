@@ -715,9 +715,10 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         catalogue.personal.observe(viewLifecycleOwner) { personal ->
             original.isVisible = !personal
             personalPage.isVisible = personal
+            if (personal) catalogue.state.value?.let(personalPage::render)
             catalogue.refresh()
         }
-        catalogue.state.observe(viewLifecycleOwner) { personalPage.render(it) }
+        catalogue.state.observe(viewLifecycleOwner) { if (catalogue.personal.value == true) personalPage.render(it) }
         homeViewModel.resumeWatching.observe(viewLifecycleOwner) { catalogue.refreshLocal() }
         homeViewModel.bookmarks.observe(viewLifecycleOwner) { catalogue.refreshLocal() }
         viewLifecycleOwner.lifecycleScope.launch {

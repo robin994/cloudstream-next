@@ -64,6 +64,8 @@
     <string name="next_tracking_import">Install extension from file</string>
     <string name="next_tracking_import_warning">Install only .cs3 extensions you trust. Extensions run code inside the application.</string>
     <string name="next_tracking_import_success">Extension loaded. Open Tracking services to configure it.</string>
+    <string name="next_update_check_failed">Could not check for updates</string>
+    <string name="next_update_check_failed_message">The update server could not be reached or returned invalid data. Check your connection and try again.</string>
     <string name="next_tracking_no_file_picker">This device has no compatible file picker. Trakt is already included: go back and select Trakt in Tracking services. To import a different trusted extension, install a compatible file manager.</string>
     <string name="next_tracking_import_safe_mode">External extensions cannot be installed in safe mode. Restart the app to leave safe mode. Built-in Trakt remains available.</string>
     <string name="next_search_group_duplicates">Group duplicate results</string>

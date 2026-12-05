@@ -42,6 +42,8 @@
     <string name="next_tracking_import">Installa estensione da file</string>
     <string name="next_tracking_import_warning">Installa soltanto estensioni .cs3 di cui ti fidi. Le estensioni eseguono codice dentro la applicazione.</string>
     <string name="next_tracking_import_success">Estensione caricata. Apri Servizi di tracking per configurarla.</string>
+    <string name="next_update_check_failed">Impossibile controllare gli aggiornamenti</string>
+    <string name="next_update_check_failed_message">Il server non è raggiungibile o ha restituito dati non validi. Controlla la connessione e riprova.</string>
     <string name="next_tracking_no_file_picker">Questo dispositivo non ha un selettore file compatibile. Trakt è già incluso: torna indietro e seleziona Trakt in Servizi di tracking. Per importare una diversa estensione fidata, installa un gestore file compatibile.</string>
     <string name="next_tracking_import_safe_mode">Non puoi installare estensioni esterne in modalità provvisoria. Riavvia l’app per uscire dalla modalità provvisoria. Trakt integrato rimane disponibile.</string>
     <string name="next_search_group_duplicates">Raggruppa risultati duplicati</string>

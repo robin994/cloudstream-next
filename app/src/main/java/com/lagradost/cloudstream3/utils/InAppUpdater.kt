@@ -70,7 +70,16 @@ object InAppUpdater {
             throw e
         } catch (e: Exception) {
             logError(e)
-            false
+            if (checkAutoUpdate) false else withContext(Dispatchers.Main) {
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this@runAutoUpdate)
+                        .setTitle(R.string.next_update_check_failed)
+                        .setMessage(R.string.next_update_check_failed_message)
+                        .setPositiveButton(android.R.string.ok, null).show().setDefaultFocus()
+                }
+                // A failed request is not a successful check with no update.
+                true
+            }
         }
     }
 }

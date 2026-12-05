@@ -140,7 +140,10 @@ internal object PlaybackSync {
                 }
             }
             if (wrote && valid(s)) remote=s.provider.playback(s.identity,s.binding,250)
-            if (valid(s)) { cache[s.path]=Snapshot(remote,System.currentTimeMillis()); PersonalLibraryChanges.notifyChanged() }
+            if (valid(s)) {
+                val previous = cache.put(s.path, Snapshot(remote, System.currentTimeMillis()))
+                if (wrote || previous?.items != remote) PersonalLibraryChanges.notifyChanged()
+            }
         } catch (_: Exception) { /* Network errors retain local data and queue; retry on foreground refresh. */ }
     }
 }
