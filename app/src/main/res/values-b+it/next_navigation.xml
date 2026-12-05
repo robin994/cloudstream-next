@@ -149,6 +149,8 @@
     <string name="next_catalog_episodes_unavailable">Elenco episodi non disponibile. Seleziona stagione ed episodio manualmente.</string>
     <string name="next_catalog_prev_page">Precedenti</string>
     <string name="next_catalog_next_page">Successivi</string>
+    <string name="next_catalog_prev_season">Stagione precedente</string>
+    <string name="next_catalog_next_season">Stagione successiva</string>
     <string name="next_catalog_episode_range">Intervallo episodi</string>
     <string name="next_catalog_range_label">Episodi %1$d–%2$d</string>
     <string name="next_catalog_jump_episode">Vai all’episodio</string>

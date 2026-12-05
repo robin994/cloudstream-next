@@ -722,10 +722,13 @@ class CatalogDetailFragment : Fragment() {
     }
     private fun changeEpisodePage(delta: Int) {
         val pages = episodePages() ?: return
-        if (pages.pages.isEmpty()) return
-        seasonPage = (seasonPage + delta).coerceIn(0, pages.pages.lastIndex)
+        val destination = pages.adjacent(seasonPage,delta) ?: return
+        visibleSeason = destination.season
+        seasonPage = destination.page
         renderEpisodes()
-        rangeButton?.requestFocus()
+        // Keep the arrow focused so consecutive OK presses can traverse seasons.
+        val arrow = if (delta < 0) previousEpisodes else nextEpisodes
+        if (arrow?.isEnabled != true || !arrow.requestFocus()) rangeButton?.requestFocus()
     }
     private fun chooseEpisodeRange() {
         val pages = episodePages() ?: return
@@ -845,8 +848,16 @@ class CatalogDetailFragment : Fragment() {
         val maxPage = pages.pages.lastIndex.coerceAtLeast(0)
         seasonPage = seasonPage.coerceIn(0, maxPage)
         rangeButton?.text = pages.range(seasonPage)?.let { getString(R.string.next_catalog_range_label,it.first,it.last) } ?: getString(R.string.next_catalog_episode_range)
-        previousEpisodes?.isEnabled = seasonPage > 0
-        nextEpisodes?.isEnabled = seasonPage < maxPage
+        val previous = pages.adjacent(seasonPage,-1)
+        val next = pages.adjacent(seasonPage,1)
+        previousEpisodes?.apply {
+            isEnabled = previous != null
+            contentDescription = getString(if (previous != null && previous.season != season) R.string.next_catalog_prev_season else R.string.next_catalog_prev_page)
+        }
+        nextEpisodes?.apply {
+            isEnabled = next != null
+            contentDescription = getString(if (next != null && next.season != season) R.string.next_catalog_next_season else R.string.next_catalog_next_page)
+        }
         for (episode in pages.pages.getOrNull(seasonPage).orEmpty()) {
             val key = episode.season to episode.episode
             val original = localEpisodeMetadata[key] ?: CatalogEpisodeMetadata(episode.season,episode.episode,episode.title,null,null,null,null,null)

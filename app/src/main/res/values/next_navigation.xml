@@ -175,6 +175,8 @@
     <string name="next_catalog_episodes_unavailable">Episode metadata unavailable. Choose season and episode manually.</string>
     <string name="next_catalog_prev_page">Previous</string>
     <string name="next_catalog_next_page">Next</string>
+    <string name="next_catalog_prev_season">Previous season</string>
+    <string name="next_catalog_next_season">Next season</string>
     <string name="next_catalog_episode_range">Episode range</string>
     <string name="next_catalog_range_label">Episodes %1$d–%2$d</string>
     <string name="next_catalog_jump_episode">Go to episode</string>
