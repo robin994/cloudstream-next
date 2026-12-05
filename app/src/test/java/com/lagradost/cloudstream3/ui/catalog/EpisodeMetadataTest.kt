@@ -18,4 +18,13 @@ class EpisodeMetadataTest {
         val local = CatalogEpisodeMetadata(2,2,null,null,null,null,null,null)
         assertEquals(local,EpisodeMetadata.merge(local,remote))
     }
+    @Test fun localizedTitleWinsForVerifiedCoordinateButMissingTranslationKeepsSource() {
+        val local = CatalogEpisodeMetadata(1,2,"Original title",null,null,null,null,1234L)
+        assertEquals("Seconda puntata",EpisodeMetadata.merge(local,remote,preferLocalizedTitle=true).title)
+        assertEquals("Original title",EpisodeMetadata.merge(local,remote.copy(title=null),preferLocalizedTitle=true).title)
+    }
+    @Test fun conflictingAirDatesNeverOverwriteSourceMetadata() {
+        val local = CatalogEpisodeMetadata(1,2,"Italian special part two",null,null,null,null,7*24*60*60*1000L)
+        assertEquals(local,EpisodeMetadata.merge(local,remote,preferLocalizedTitle=true))
+    }
 }

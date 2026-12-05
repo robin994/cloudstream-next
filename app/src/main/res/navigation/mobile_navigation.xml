@@ -381,6 +381,13 @@
         app:popEnterAnim="@anim/enter_anim"
         app:popExitAnim="@anim/exit_anim" />
     <action
+        android:id="@+id/action_navigation_global_to_navigation_settings_tv"
+        app:destination="@id/navigation_settings_tv"
+        app:enterAnim="@anim/enter_anim"
+        app:exitAnim="@anim/exit_anim"
+        app:popEnterAnim="@anim/enter_anim"
+        app:popExitAnim="@anim/exit_anim" />
+    <action
         android:id="@+id/action_navigation_global_to_navigation_settings_providers"
         app:destination="@id/navigation_settings_providers"
         app:enterAnim="@anim/enter_anim"
@@ -713,6 +720,14 @@
         android:id="@+id/navigation_discover"
         android:name="com.lagradost.cloudstream3.ui.catalog.DiscoverFragment"
         android:label="@string/next_catalog_discover" />
+    <fragment
+        android:id="@+id/navigation_live_tv"
+        android:name="com.lagradost.cloudstream3.ui.livetv.LiveTvFragment"
+        android:label="@string/next_tv" />
+    <fragment
+        android:id="@+id/navigation_settings_tv"
+        android:name="com.lagradost.cloudstream3.ui.livetv.LiveTvSettingsFragment"
+        android:label="@string/next_tv_settings" />
     <fragment
         android:id="@+id/navigation_catalog_detail"
         android:name="com.lagradost.cloudstream3.ui.catalog.CatalogDetailFragment"

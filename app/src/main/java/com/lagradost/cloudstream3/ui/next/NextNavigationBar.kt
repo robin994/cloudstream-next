@@ -35,6 +35,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
             Triple(R.id.next_nav_search, R.id.navigation_search, R.string.title_search),
             Triple(R.id.next_nav_home, R.id.navigation_home, R.string.title_home),
             Triple(R.id.next_nav_discover, R.id.navigation_discover, R.string.next_catalog_discover),
+            Triple(R.id.next_nav_tv, R.id.navigation_live_tv, R.string.next_tv),
             Triple(R.id.next_nav_library, R.id.navigation_library, R.string.library),
             Triple(R.id.next_nav_settings, R.id.navigation_settings, R.string.title_settings)
         )
@@ -66,6 +67,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     private val sourceRowsFocus = HomeContentFocus.SourceRows()
     fun cancelPendingSourceFocus() = sourceRowsFocus.cancel()
     private var selected = R.id.navigation_home
+    private var liveTvAvailable = false
     private var filter = BrowseFilter()
     private var sourceName: String? = null
     private var sourceTypes: Set<TvType> = emptySet()
@@ -237,6 +239,13 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         if (account == null) avatar.setImageResource(R.drawable.ic_outline_account_circle_24)
     }
     fun selectDestination(destination: Int) { if (selected != destination) sourceRowsFocus.cancel(); selected = destination; render() }
+    fun setLiveTvAvailable(value: Boolean) {
+        if (liveTvAvailable == value) return
+        val hadFocus = tabs[R.id.next_nav_tv]?.hasFocus() == true
+        liveTvAvailable = value
+        render()
+        if (!value && hadFocus) tabs[R.id.next_nav_discover]?.requestFocus()
+    }
     fun setSource(name: String?, types: Set<TvType>) { sourceName = name; sourceTypes = types; render() }
     fun setFilter(value: BrowseFilter) { filter = value; render() }
     fun setPersonalHome(value: Boolean) { if (personalHome != value) sourceRowsFocus.cancel(); personalHome = value; render() }
@@ -293,12 +302,14 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
             else context.getString(R.string.next_source_label) + ": " + (sourceName ?: context.getString(R.string.none))
         notice.isVisible = browse && homeEmpty && filter.category != BrowseCategory.ALL
         audioRow.isVisible = browse && filter.category == BrowseCategory.ANIME && BrowseCategory.ANIME in available
+        tabs[R.id.next_nav_tv]?.isVisible = liveTvAvailable
         navigation.forEach { (id, dest, _) -> tabs[id]?.isSelected = dest == selected }
         categoryPills.forEach { (c, v) -> v.isSelected = c == filter.category }
         audioPills.forEach { (a, v) -> v.isSelected = a == filter.audio }
         // Explicit left/right order, including the scrolling strip. Vertical navigation uses spatial focus.
-        val upper = tabs.values.toList() + listOf(source, actions, profile).filter { it.isVisible }
-        linkHorizontal(if (wide == true) upper else tabs.values.toList())
+        val visibleTabs = tabs.values.filter { it.isVisible }
+        val upper = visibleTabs + listOf(source, actions, profile).filter { it.isVisible }
+        linkHorizontal(if (wide == true) upper else visibleTabs)
         if (wide != true) linkHorizontal(listOf(source, actions, profile).filter { it.isVisible })
         val lower = listOf(recommendations, browseSources).filter { it.isVisible } + categoryPills.values.filter { it.isVisible } + if (audioRow.isVisible) audioPills.values.toList() else emptyList()
         linkHorizontal(lower)

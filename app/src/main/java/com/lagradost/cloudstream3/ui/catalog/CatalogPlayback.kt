@@ -10,6 +10,8 @@ import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.LoadResponse.Companion.getImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getTMDbId
+import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
+import com.lagradost.cloudstream3.LoadResponse.Companion.getAniListId
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,6 +59,7 @@ object CatalogPlaybackPreferences {
 }
 
 data class CatalogCoordinates(val season: Int = 1, val episode: Int = 1, val audio: DubStatus? = null)
+data class CatalogEpisodeHint(val titles: List<String> = emptyList(), val aired: Long? = null)
 
 data class CatalogResolved(val page: LoadResponse, val episodes: List<ResultEpisode>, val selectedIndex: Int, val audio: DubStatus)
 
@@ -67,6 +70,8 @@ object CatalogPlaybackMatch {
         val actualIds = buildMap {
             page.getImdbId()?.let { put("imdb", it) }
             page.getTMDbId()?.let { put("tmdb", it) }
+            page.getMalId()?.takeIf { it.isNotBlank() }?.let { put("mal", it) }
+            page.getAniListId()?.takeIf { it.isNotBlank() }?.let { put("anilist", it) }
             for (id in listOf("imdb", "tmdb", "tvdb", "trakt")) page.syncData[id]?.takeIf { it.isNotBlank() && it != "null" }?.let { putIfAbsent(id, it) }
         }
         val shared = target.ids.keys.intersect(actualIds.keys).filter { !target.ids[it].isNullOrBlank() }
@@ -83,7 +88,7 @@ object CatalogPlaybackMatch {
     fun coordinate(expected: CatalogCoordinates, season: Int?, episode: Int, audio: DubStatus): Boolean =
         expected.season == (season ?: 1) && expected.episode == episode && (expected.audio == null || expected.audio == audio)
 
-    fun episodes(page: LoadResponse, target: TrackingTitle, coordinates: CatalogCoordinates, preferredAudio: Set<DubStatus>): CatalogResolved? {
+    fun episodes(page: LoadResponse, target: TrackingTitle, coordinates: CatalogCoordinates, preferredAudio: Set<DubStatus>, fillerCoordinates: Set<Pair<Int,Int>> = emptySet()): CatalogResolved? {
         val mainId = page.getId()
         if (target.kind == TrackingKind.MOVIE) {
             val movie = page as? MovieLoadResponse ?: return null
@@ -105,8 +110,9 @@ object CatalogPlaybackMatch {
                 val id = if (anime != null) mainId + number + audio.id * 1_000_000 + (ep.season?.times(10_000) ?: 0)
                     else mainId + (ep.season?.times(100_000) ?: 0) + number + 1
                 val total = ep.season?.let { s -> (page as? com.lagradost.cloudstream3.EpisodeResponse)?.getTotalEpisodeIndex(number, s) }
-                buildResultEpisode(page.name, ep.name, ep.posterUrl, number, ep.season, season?.displaySeason ?: ep.season,
-                    ep.data, page.apiName, id, index, ep.score, ep.description, null, page.type, mainId, total,
+                val filler = AnimeEpisodeIdentity.sourceFiller(ep.name) || (ep.episode != null && ((ep.season ?: 1) to number) in fillerCoordinates)
+                buildResultEpisode(page.name, AnimeEpisodeIdentity.displayName(ep.name), ep.posterUrl, number, ep.season, season?.displaySeason ?: ep.season,
+                    ep.data, page.apiName, id, index, ep.score, ep.description, filler.takeIf { anime != null }, page.type, mainId, total,
                     ep.date, ep.runTime, season)
             }.groupBy { (it.season ?: 1) to it.episode }.values.mapNotNull { it.singleOrNull() }
                 .sortedWith(compareBy({ it.season ?: 1 }, { it.episode }))
@@ -127,7 +133,7 @@ object CatalogPlaybackMatch {
 }
 
 /** Search/load happens only as part of Play. A successful response is retained for this playback session. */
-class CatalogResolver(context: Context, val target: TrackingTitle, private val aliases: List<String> = emptyList(), private val knownPage: LoadResponse? = null) {
+class CatalogResolver(context: Context, val target: TrackingTitle, private val aliases: List<String> = emptyList(), private val knownPage: LoadResponse? = null, private val knownFillers: Set<Pair<Int,Int>> = emptySet(), private val trackerEpisodeHint: CatalogEpisodeHint = CatalogEpisodeHint()) {
     private val profile = DataStoreHelper.currentAccount
     private val identity = TrackingRegistry.identity(profile)
     private val context = context.applicationContext
@@ -135,16 +141,34 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
         .distinctBy { it.name }.filter { api -> api.supportedTypes.any { CatalogIdentity.compatible(target.kind, CatalogIdentity.kind(it)) } || api.name == knownPage?.apiName }
     val names = CatalogPlaybackPreferences.order(eligible.map { it.name }, knownPage?.apiName ?: CatalogPlaybackPreferences.primary(profile), DataStoreHelper.pinnedProviders.reversedArray().toList())
     private val audio = context.getApiDubstatusSettings()
-    private val pages = mutableMapOf<String, LoadResponse>().apply { knownPage?.takeUnless { it.comingSoon }?.let { put(it.apiName, it) } }
+    private val pages = mutableMapOf<String, List<LoadResponse>>().apply { knownPage?.takeUnless { it.comingSoon }?.let { put(it.apiName, listOf(it)) } }
+    private val episodeOrders = mutableMapOf<String, EpisodeTitleCatalog.AnimeResult>()
+    private suspend fun order(page: AnimeLoadResponse): EpisodeTitleCatalog.AnimeResult {
+        val key = "${page.apiName}:${page.uniqueUrl}"
+        return episodeOrders[key] ?: EpisodeTitleCatalog.anime(page, EpisodeTitleCatalog.localMetadata(page)).also {
+            if (it.records.isNotEmpty()) episodeOrders[key] = it
+        }
+    }
+    private suspend fun verifiedTitle(page: LoadResponse, year: Int?, fromIdLookup: Boolean = false): Boolean {
+        if (CatalogPlaybackMatch.title(target,page,year,aliases,fromIdLookup)) return true
+        // The source may have a MAL ID while the tracker only has TVDB/IMDb IDs.
+        // Verify a cross-catalog identity, not a fuzzy match or an arbitrary URL.
+        if (page !is AnimeLoadResponse || page.comingSoon || !CatalogIdentity.compatible(target.kind,CatalogIdentity.kind(page.type))) return false
+        if (!CatalogIdentity.matchesTitle(page.name,listOf(target.title)+aliases)) return false
+        if (target.year != null && page.year != null && target.year != page.year) return false
+        val ids = order(page).seriesIds
+        val shared = target.ids.keys.intersect(ids.keys)
+        return shared.isNotEmpty() && shared.all { target.ids[it] == ids[it] }
+    }
     fun active(): Boolean = DataStoreHelper.currentAccount == profile && getKey<String>("$profile/next_tracking_identity") == identity
     private fun available(name: String): MainAPI? = APIHolder.getApiFromNameNull(name)?.takeIf { api ->
         active() && eligible.any { it === api } && (api.name == knownPage?.apiName || CatalogPlaybackPreferences.eligible(context).any { it === api })
     }
-    suspend fun resolve(index: Int, coordinates: CatalogCoordinates): CatalogResolved? {
+    suspend fun resolve(index: Int, coordinates: CatalogCoordinates, origin: LoadResponse? = knownPage, hint: CatalogEpisodeHint = trackerEpisodeHint): CatalogResolved? {
         currentCoroutineContext().ensureActive()
         val name = names.getOrNull(index) ?: return null
         val api = available(name) ?: return null
-        val page = pages[name] ?: run {
+        val candidatesForSource = pages[name] ?: run {
             val repo = APIRepository(api)
             // Prefer a source's advertised typed ID lookup. Never construct or guess provider URLs.
             val idLookups = listOf("imdb" to SyncIdName.Imdb, "trakt" to SyncIdName.Trakt,
@@ -161,12 +185,13 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
                 val loaded = repo.load(url)
                 currentCoroutineContext().ensureActive()
                 if (!active()) return null
-                if (loaded is Resource.Success && loaded.value.apiName == name && CatalogPlaybackMatch.title(target, loaded.value, null, aliases, fromIdLookup = true)) {
+                if (loaded is Resource.Success && loaded.value.apiName == name && verifiedTitle(loaded.value, null, fromIdLookup = true)) {
                     direct = loaded.value; break
                 }
             }
-            val match = direct ?: run {
+            val matches = direct?.let(::listOf) ?: run {
                 val seen = mutableSetOf<String>()
+                var accepted = emptyList<LoadResponse>()
                 // Try canonical and official translated titles, then punctuation-normalized spelling.
                 for (query in CatalogIdentity.queryVariants(target.title, aliases)) {
                     if (!active()) return null
@@ -187,21 +212,54 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
                         val loaded = repo.load(candidate.url)
                         currentCoroutineContext().ensureActive()
                         if (!active()) return null
-                        if (loaded is Resource.Success && loaded.value.apiName == name && CatalogPlaybackMatch.title(target, loaded.value, SearchIdentity.year(candidate), aliases)) verified.add(loaded.value)
+                        if (loaded is Resource.Success && loaded.value.apiName == name && verifiedTitle(loaded.value, SearchIdentity.year(candidate))) verified.add(loaded.value)
                     }
                     val matches = verified.distinctBy { it.uniqueUrl }
-                    // Multiple verified editions must not be resolved arbitrarily.
-                    if (matches.size > 1) return null
-                    if (matches.size == 1) { direct = matches.first(); break }
+                    // A provider can expose separate audio catalogs for the same
+                    // anime. Retain them until the episode and audio are checked.
+                    if (matches.isNotEmpty()) { accepted = matches; break }
                 }
-                direct ?: return null
+                accepted.takeIf { it.isNotEmpty() } ?: return null
             }
-            pages[name] = match
-            match
+            pages[name] = matches
+            matches
         }
         currentCoroutineContext().ensureActive()
         if (available(name) == null) return null
-        return CatalogPlaybackMatch.episodes(page, target, coordinates, audio)
+        if (candidatesForSource.size > 1 && candidatesForSource.any { it !is AnimeLoadResponse }) return null
+        val results = candidatesForSource.mapNotNull { page -> resolvePage(page,coordinates,origin,hint) }
+        if (available(name) == null) return null
+        if (results.size <= 1) return results.singleOrNull()
+        // Prefer the actual originating page when the player advances. For a
+        // tracker selection, distinct verified audio variants may share a series,
+        // but two editions with the same audio remain ambiguous.
+        results.singleOrNull { origin != null && it.page.apiName == origin.apiName && it.page.uniqueUrl == origin.uniqueUrl }?.let { return it }
+        val preferred = results.filter { it.audio in audio }.ifEmpty { results }
+        val subbed = preferred.filter { it.audio == DubStatus.Subbed }
+        return (subbed.ifEmpty { preferred }).singleOrNull()
+    }
+
+    private suspend fun resolvePage(page: LoadResponse, coordinates: CatalogCoordinates, origin: LoadResponse?, hint: CatalogEpisodeHint): CatalogResolved? {
+        if (target.kind == TrackingKind.MOVIE || page !is AnimeLoadResponse) {
+            // A native anime episode must not be interpreted as a different series' season-relative episode.
+            if (origin is AnimeLoadResponse && page !is AnimeLoadResponse && target.kind != TrackingKind.MOVIE) return null
+            return CatalogPlaybackMatch.episodes(page,target,coordinates,audio)
+        }
+        val samePage = origin != null && origin.apiName == page.apiName && origin.uniqueUrl == page.uniqueUrl
+        if (samePage) {
+            val fillers = (if (page === knownPage) knownFillers else emptySet()) + AnimeEpisodeIdentity.fillers(page,allowNetwork=false)
+            return CatalogPlaybackMatch.episodes(page,target,coordinates,audio,fillers)
+        }
+        val destination = order(page)
+        val canonical = if (origin is AnimeLoadResponse) {
+            val source = order(origin)
+            val shared = source.seriesIds.keys.intersect(destination.seriesIds.keys)
+            if (shared.isEmpty() || shared.any { source.seriesIds[it] != destination.seriesIds[it] }) return null
+            source.matches[coordinates.season to coordinates.episode]?.record
+        } else if (origin == null) EpisodeTitleCatalog.trackerRecord(destination,target,coordinates,hint) else null
+        val native = canonical?.let { EpisodeTitleCatalog.sourceCoordinate(destination,it,coordinates.audio) } ?: return null
+        val fillers = AnimeEpisodeIdentity.fillers(page,allowNetwork=false,resolved=destination.identity)
+        return CatalogPlaybackMatch.episodes(page,target,native,audio,fillers)
     }
 
     suspend fun first(coordinates: CatalogCoordinates, checking: (String) -> Unit): Pair<Int, CatalogResolved>? {
@@ -248,7 +306,7 @@ class CatalogPlaybackGenerator(
             currentCoroutineContext().ensureActive()
             val index = cursor.index(offset)
             val result = try {
-                resolver.resolve(index, coordinate)
+                resolver.resolve(index, coordinate, origin = initial.page)
             } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             val episode = result?.episodes?.getOrNull(result.selectedIndex)
             if (result != null && episode != null) {

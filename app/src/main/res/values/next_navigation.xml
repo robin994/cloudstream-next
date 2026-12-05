@@ -4,6 +4,46 @@
     <item type="id" name="next_nav_home" />
     <item type="id" name="next_nav_search" />
     <item type="id" name="next_nav_library" />
+    <item type="id" name="next_nav_tv" />
+    <string name="next_tv">TV</string>
+    <string name="next_tv_settings">TV settings</string>
+    <string name="next_tv_preferred_source">TV source</string>
+    <string name="next_tv_source_none">No compatible source</string>
+    <string name="next_tv_source_disabled">None</string>
+    <string name="next_tv_source_unavailable">%1$s (unavailable)</string>
+    <string name="next_tv_country_none">No fallback country</string>
+    <string name="next_tv_epg_automatic">Automatic guide</string>
+    <string name="next_tv_epg_custom">Custom guide (XMLTV)</string>
+    <string name="next_tv_number_hint">Channel number</string>
+    <string name="next_tv_number_not_found">Channel number not found.</string>
+    <string name="next_tv_number_delete">Delete digit</string>
+    <string name="next_tv_guide">TV guide</string>
+    <string name="next_tv_all_sources">All TV sources</string>
+    <string name="next_tv_no_sources">Install a compatible live TV extension to see its channels here.</string>
+    <string name="next_tv_no_channels">No live channels found. Try another source, search, or refresh.</string>
+    <string name="next_tv_loading">Loading live channels...</string>
+    <string name="next_tv_epg">Guide source (XMLTV)</string>
+    <string name="next_tv_epg_hint">HTTPS URL of an XMLTV or XMLTV.gz guide</string>
+    <string name="next_tv_epg_help">The guide is found automatically from installed extensions or the channel country. Set a fallback country for other providers; optionally enter an authorized XMLTV URL to override the automatic guide. Only unambiguous matches are shown.</string>
+    <string name="next_tv_epg_country">Fallback country</string>
+    <string name="next_tv_epg_none">No guide available</string>
+    <string name="next_tv_epg_unmatched">Guide loaded; no matching programmes</string>
+    <string name="next_tv_epg_loading">Loading TV guide...</string>
+    <string name="next_tv_epg_ready">Guide loaded</string>
+    <string name="next_tv_epg_error">Could not load TV guide. Check the URL and retry.</string>
+    <string name="next_tv_no_programme">No programme information</string>
+    <string name="next_tv_now">Now</string>
+    <string name="next_tv_previous">Earlier</string>
+    <string name="next_tv_next">Later</string>
+    <string name="next_tv_refresh">Refresh TV</string>
+    <string name="next_tv_search">Find channel by number</string>
+    <string name="next_tv_invalid_url">Enter a valid HTTPS URL.</string>
+    <string name="next_tv_opening">Opening %1$s...</string>
+    <string name="next_tv_play_failed">Could not open this live channel. Try another source.</string>
+    <string name="next_tv_safe_mode">Live extensions are unavailable in safe mode.</string>
+    <string name="next_tv_choose_channel">Select a channel and press OK to watch live.</string>
+    <string name="next_tv_channel">Channel</string>
+    <string name="next_tv_play_live">Watch live</string>
     <item type="id" name="next_nav_downloads" />
     <item type="id" name="next_nav_settings" />
     <item type="id" name="next_source" />
@@ -135,6 +175,11 @@
     <string name="next_catalog_episodes_unavailable">Episode metadata unavailable. Choose season and episode manually.</string>
     <string name="next_catalog_prev_page">Previous</string>
     <string name="next_catalog_next_page">Next</string>
+    <string name="next_catalog_episode_range">Episode range</string>
+    <string name="next_catalog_range_label">Episodes %1$d–%2$d</string>
+    <string name="next_catalog_jump_episode">Go to episode</string>
+    <string name="next_catalog_episode_number_hint">Episode number</string>
+    <string name="next_catalog_episode_not_found">Episode not found in this season.</string>
     <string name="next_resume_mark_watched">Mark watched and remove</string>
     <string name="next_resume_remove">Remove from Continue watching</string>
     <string name="next_tracking_feedback_synced">Synced with tracking service</string>

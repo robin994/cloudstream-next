@@ -172,6 +172,13 @@ object SettingsFragmentScreen : Screen {
             )
         ),
         SettingsNavigation(
+            title = R.string.next_tv_settings,
+            navigation = R.id.action_navigation_global_to_navigation_settings_tv,
+            screen = null,
+            icon = R.drawable.ic_baseline_tv_24,
+            subtitle = persistentListOf(R.string.next_tv_preferred_source, R.string.next_tv_epg_country, R.string.next_tv_epg)
+        ),
+        SettingsNavigation(
             title = R.string.category_account,
             navigation = R.id.action_navigation_global_to_navigation_settings_account,
             screen = SettingsAccountScreen,

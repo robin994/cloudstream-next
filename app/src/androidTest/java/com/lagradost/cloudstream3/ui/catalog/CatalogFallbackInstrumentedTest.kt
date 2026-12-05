@@ -1,11 +1,13 @@
 package com.lagradost.cloudstream3.ui.catalog
 
 import androidx.preference.PreferenceManager
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.AllLanguagesName
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
@@ -22,7 +24,10 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
@@ -30,6 +35,47 @@ import java.util.UUID
 /** Synthetic providers only, no remote media or real provider requests. */
 @RunWith(AndroidJUnit4::class)
 class CatalogFallbackInstrumentedTest {
+    /** Opt-in diagnostic; only title/episode metadata, never requests playback links. */
+    @Test fun liveEpisodeMetadataMapping() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("liveMetadata") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val providers = listOf("AnimeUnity","AnimeWorld")
+            withTimeout(30_000L) {
+                while (providers.any { APIHolder.getApiFromNameNull(it) == null }) delay(250)
+            }
+            val target = TrackingTitle("One Piece",TrackingKind.ANIME,1999,mapOf("tvdb" to "81797","imdb" to "tt0388629"))
+            val coords = CatalogCoordinates(18,4)
+            val resolver = CatalogResolver(context,target,trackerEpisodeHint=CatalogEpisodeHint(listOf("Situazione disperata - Scontro finale a Silver Mine"),1468713600000L))
+            for (provider in providers) {
+                val index = resolver.names.indexOf(provider)
+                assertTrue("$provider is not eligible",index >= 0)
+                val resolved = withTimeout(50_000L) { resolver.resolve(index,coords) }
+                if (resolved == null) {
+                    val api = requireNotNull(APIHolder.getApiFromNameNull(provider))
+                    val repo = com.lagradost.cloudstream3.ui.APIRepository(api)
+                    val result = repo.search(target.title,1)
+                    val candidates = (result as? com.lagradost.cloudstream3.mvvm.Resource.Success)?.value?.items.orEmpty()
+                        .filter { CatalogIdentity.matchesTitle(it.name,listOf(target.title)) }.take(5)
+                    android.util.Log.i("NextEpisodeSmoke","$provider exact candidates: ${candidates.size}")
+                    for (candidate in candidates) {
+                        val page = (repo.load(candidate.url) as? com.lagradost.cloudstream3.mvvm.Resource.Success)?.value
+                        if (page is com.lagradost.cloudstream3.AnimeLoadResponse) {
+                            val local = EpisodeTitleCatalog.localMetadata(page)
+                            val order = EpisodeTitleCatalog.anime(page,local)
+                            val record = EpisodeTitleCatalog.trackerRecord(order,target,coords,CatalogEpisodeHint(listOf("Situazione disperata - Scontro finale a Silver Mine"),1468713600000L))
+                            android.util.Log.i("NextEpisodeSmoke","$provider candidate year=${page.year}, type=${page.type}, episodes=${local.size}, max=${local.maxOfOrNull { it.episode }}, episode750=${local.any { it.episode == 750 }}, matched=${order.matches.size}, canonicalRecords=${order.records.size}, ids=${order.seriesIds.keys}, targetRecord=${record?.absolute}, native=${record?.let { EpisodeTitleCatalog.sourceCoordinate(order,it,null) }}, titleMatches=${CatalogPlaybackMatch.title(target,page,null)}")
+                        } else android.util.Log.i("NextEpisodeSmoke","$provider candidate type=${page?.type}, loaded=${page != null}")
+                    }
+                }
+                assertNotNull("$provider did not resolve canonical episode 750",resolved)
+                val selected = requireNotNull(resolved).episodes[resolved.selectedIndex]
+                assertEquals("$provider selected wrong episode",750,selected.episode)
+                android.util.Log.i("NextEpisodeSmoke","$provider: ${coords.season}:${coords.episode} -> ${selected.season ?: 1}:${selected.episode}")
+            }
+        }
+    }
     @Test fun noLinksAndExhaustedMirrorsMoveToNextProvider() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)

@@ -127,7 +127,7 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper.updateSubscribedData
 import com.lagradost.cloudstream3.utils.Editor
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.FillerEpisodeCheck
+import com.lagradost.cloudstream3.ui.catalog.AnimeEpisodeIdentity
 import com.lagradost.cloudstream3.utils.INFER_TYPE
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
@@ -501,7 +501,7 @@ class ResultViewModel2 : ViewModel() {
     private var currentShowFillers: Boolean = false
     var currentRepo: APIRepository? = null
     private var currentId: Int? = null
-    private var fillers: HashSet<Int> = hashSetOf()
+    private var fillers: Set<Pair<Int,Int>> = emptySet()
     private var generator: RepoLinkGenerator? = null
     private var preferDubStatus: DubStatus? = null
     private var preferStartEpisode: Int? = null
@@ -1821,30 +1821,21 @@ class ResultViewModel2 : ViewModel() {
                             isResponseRequired = false
                         )
                     if (map.isNullOrEmpty()) return@runAllAsync
+                    val identity = AnimeEpisodeIdentity.explicit(this)
+                        ?: AnimeEpisodeIdentity.fromTitles(this, map.mapValues { it.value.titles?.canonical })
                     updateEpisodes = DubStatus.entries.map { dubStatus ->
                         val current =
-                            this.episodes[dubStatus]?.mapIndexed { index, episode ->
-                                episode.apply {
-                                    this.episode = this.episode ?: (index + 1)
-                                }
-                            }?.sortedBy { it.episode ?: 0 }?.toMutableList()
+                            this.episodes[dubStatus]?.sortedBy { it.episode ?: 0 }?.toMutableList()
                         if (current.isNullOrEmpty()) return@map false
-                        val episodeNumbers = current.map { ep -> ep.episode!! }
                         var updateCount = 0
-                        map.forEach { (episode, node) ->
-                            episodeNumbers.binarySearch(episode).let { index ->
-                                current.getOrNull(index)?.let { currentEp ->
-                                    current[index] = currentEp.apply {
-                                        updateCount++
-                                        this.description = this.description ?: node.description?.en
-                                        this.name = this.name ?: node.titles?.canonical
-                                        this.episode =
-                                            this.episode ?: node.num ?: episodeNumbers[index]
-                                        this.posterUrl =
-                                            this.posterUrl ?: node.thumbnail?.original?.url
-                                    }
-                                }
-                            }
+                        current.forEach { episode ->
+                            val number = episode.episode ?: return@forEach
+                            val canonical = identity.uniqueCanonical(episode.season,number) ?: return@forEach
+                            val node = map[canonical] ?: return@forEach
+                            updateCount++
+                            episode.description = episode.description ?: node.description?.en
+                            episode.name = episode.name ?: node.titles?.canonical
+                            episode.posterUrl = episode.posterUrl ?: node.thumbnail?.original?.url
                         }
                         this.episodes[dubStatus] = current
                         updateCount > 0
@@ -1884,8 +1875,8 @@ class ResultViewModel2 : ViewModel() {
 
     private suspend fun updateFillers(data: LoadResponse) {
         fillers = ioWorkSafe {
-            FillerEpisodeCheck.getFillerEpisodes(data)
-        } ?: hashSetOf()
+            AnimeEpisodeIdentity.fillers(data)
+        } ?: emptySet()
     }
 
     fun changeDubStatus(status: DubStatus) {
@@ -2254,7 +2245,7 @@ class ResultViewModel2 : ViewModel() {
                             val eps =
                                 buildResultEpisode(
                                     loadResponse.name,
-                                    filterName(i.name),
+                                    filterName(AnimeEpisodeIdentity.displayName(i.name)),
                                     i.posterUrl,
                                     episode,
                                     i.season,
@@ -2265,7 +2256,7 @@ class ResultViewModel2 : ViewModel() {
                                     index,
                                     i.score,
                                     i.description,
-                                    fillers.contains(episode),
+                                    currentShowFillers && (AnimeEpisodeIdentity.sourceFiller(i.name) || (i.episode != null && ((i.season ?: 1) to episode) in fillers)),
                                     loadResponse.type,
                                     mainId,
                                     totalIndex,

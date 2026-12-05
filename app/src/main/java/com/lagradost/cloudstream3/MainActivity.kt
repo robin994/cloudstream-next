@@ -172,6 +172,7 @@ import com.lagradost.cloudstream3.utils.Coroutines.main
 import com.lagradost.cloudstream3.utils.DataStore.getKey
 import com.lagradost.cloudstream3.utils.DataStore.setKey
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.ui.livetv.LiveTvPreferences
 import com.lagradost.cloudstream3.utils.DataStoreHelper.accounts
 import com.lagradost.cloudstream3.utils.DataStoreHelper.migrateResumeWatching
 import com.lagradost.cloudstream3.utils.Event
@@ -599,6 +600,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         val isNavVisible = listOf(
             R.id.navigation_home,
             R.id.navigation_discover,
+            R.id.navigation_live_tv,
             R.id.navigation_search,
             R.id.navigation_library,
             R.id.navigation_downloads,
@@ -613,6 +615,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             R.id.navigation_settings_account,
             R.id.navigation_settings_providers,
             R.id.navigation_settings_general,
+            R.id.navigation_settings_tv,
             R.id.navigation_settings_extensions,
             R.id.navigation_settings_plugins,
             R.id.navigation_test_providers,
@@ -658,7 +661,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             navView.isGone = true
             nextTopBar.isVisible = isNavVisible
             val primary = when (destination.id) {
-                R.id.navigation_home, R.id.navigation_search, R.id.navigation_library, R.id.navigation_discover -> destination.id
+                R.id.navigation_home, R.id.navigation_search, R.id.navigation_library, R.id.navigation_discover, R.id.navigation_live_tv -> destination.id
                 R.id.navigation_downloads, R.id.navigation_download_child, R.id.navigation_download_queue -> R.id.navigation_downloads
                 else -> R.id.navigation_settings
             }
@@ -690,6 +693,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     R.id.navigation_settings_account,
                     R.id.navigation_settings_providers,
                     R.id.navigation_settings_general,
+                    R.id.navigation_settings_tv,
                     R.id.navigation_settings_extensions,
                     R.id.navigation_settings_plugins,
                     R.id.navigation_test_providers
@@ -739,6 +743,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     override fun onResume() {
         super.onResume()
         binding?.nextTopBar?.setProfile(DataStoreHelper.getCurrentAccount())
+        refreshLiveTvNavigation()
         afterPluginsLoadedEvent += ::onAllPluginsLoaded
         setActivityInstance(this)
         try {
@@ -885,6 +890,22 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     }
 
     private val pluginsLock = Mutex()
+    internal fun refreshLiveTvNavigation() {
+        val header = binding?.nextTopBar ?: return
+        val preferences = LiveTvPreferences.load(DataStoreHelper.currentAccount)
+        val available = preferences.selected(LiveTvPreferences.providers(this).map { it.name }) != null
+        header.setLiveTvAvailable(available)
+        if (!available) {
+            val controller = (supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment)?.navController ?: return
+            if (controller.currentDestination?.id == R.id.navigation_live_tv && !supportFragmentManager.isStateSaved) {
+                if (!controller.popBackStack(R.id.navigation_home, false)) {
+                    controller.navigate(R.id.navigation_home, null, NavOptions.Builder().setLaunchSingleTop(true)
+                        .setPopUpTo(controller.graph.findStartDestination().id, false).build())
+                }
+            }
+        }
+    }
+
     private fun onAllPluginsLoaded(success: Boolean = false) {
         ioSafe {
             pluginsLock.withLock {
@@ -917,6 +938,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     }
                 }
             }
+            runOnUiThread { refreshLiveTvNavigation() }
         }
     }
 
@@ -1747,6 +1769,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         navController.addOnDestinationChangedListener { _: NavController, navDestination: NavDestination, bundle: Bundle? ->
             // Intercept search and add a query
             updateNavBar(navDestination)
+            binding?.nextTopBar?.post { refreshLiveTvNavigation() }
             if (navDestination.matchDestination(R.id.navigation_search) && !nextSearchQuery.isNullOrBlank()) {
                 bundle?.apply {
                     this.putString(SearchFragment.SEARCH_QUERY, nextSearchQuery)
@@ -1919,6 +1942,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             lifecycleScope.launch {
                 DataStoreHelper.selectedAccountNumberFlow.collect {
                     binding?.nextTopBar?.setProfile(DataStoreHelper.getCurrentAccount())
+                    refreshLiveTvNavigation()
                 }
             }
             observe(home.currentAccount) {
@@ -1926,7 +1950,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 else if (navController.currentDestination?.id == R.id.navigation_home && catalogue.personal.value == true) catalogue.refresh()
             }
             onNavigate = { destination ->
-                if (destination == R.id.navigation_discover) {
+                if (destination == R.id.navigation_discover || destination == R.id.navigation_live_tv) {
                     if (navController.currentDestination?.id != destination) {
                         navController.navigate(destination, null, NavOptions.Builder().setLaunchSingleTop(true)
                             .setPopUpTo(navController.graph.findStartDestination().id, false, true).setRestoreState(true).build())

@@ -383,6 +383,18 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         }
 
         val isTv = isLayout(TV or EMULATOR)
+        if (isTv) {
+            searchExitIcon?.apply {
+                isFocusable = true
+                isFocusableInTouchMode = true
+                foreground = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.outline_drawable_less)
+                setOnClickListener {
+                    binding.mainSearch.setQuery("", false)
+                    binding.mainSearch.findViewById<View>(androidx.appcompat.R.id.search_src_text)?.requestFocus()
+                    hideKeyboard(binding.mainSearch)
+                }
+            }
+        }
         fun updateResultsFocus() {
             if (!isTv) return
             val history = if (binding.searchSuggestionsRecycler.isVisible) R.id.search_suggestions_recycler else R.id.search_history_recycler
@@ -391,13 +403,22 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 else -> View.NO_ID
             }
             val down = if ((binding.searchHistoryRecycler.adapter?.itemCount ?: 0) > 1 || binding.searchSuggestionsRecycler.isVisible) history else result
+            val clear = searchExitIcon?.takeIf { it.isVisible && binding.mainSearch.query.isNotEmpty() }
+            val right = clear?.id ?: R.id.search_filter
+            searchExitIcon?.isFocusable = clear != null
+            searchExitIcon?.nextFocusLeftId = androidx.appcompat.R.id.search_src_text
+            searchExitIcon?.nextFocusRightId = R.id.search_filter
+            searchExitIcon?.nextFocusUpId = R.id.next_nav_search
+            searchExitIcon?.nextFocusDownId = down
             binding.mainSearch.nextFocusDownId = down
+            binding.mainSearch.nextFocusRightId = right
             binding.mainSearch.findViewById<View>(androidx.appcompat.R.id.search_src_text)?.apply {
                 nextFocusDownId = down
                 nextFocusUpId = R.id.next_nav_search
-                nextFocusRightId = R.id.search_filter
+                nextFocusRightId = right
             }
             binding.searchFilter.nextFocusDownId = down
+            binding.searchFilter.nextFocusLeftId = clear?.id ?: androidx.appcompat.R.id.search_src_text
             binding.searchFilter.nextFocusRightId = result
             binding.searchHistoryRecycler.nextFocusRightId = result
             binding.searchSuggestionsRecycler.nextFocusRightId = result
@@ -536,8 +557,8 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 }
             }
             masterAdapter.submitList(rows) { updateResultsFocus() }
-            searchExitIcon?.alpha = if (loading) 0f else 1f
-            binding.searchLoadingBar.alpha = if (loading) 1f else 0f
+            searchExitIcon?.alpha = if (loading && !isTv) 0f else 1f
+            binding.searchLoadingBar.alpha = if (loading && !isTv) 1f else 0f
             val pendingText = binding.mainSearch.query.toString().trim().length >= 2 && query == null
             binding.nextSearchStatus.apply {
                 isVisible = rows.isEmpty() && (query != null || isTv || pendingText)

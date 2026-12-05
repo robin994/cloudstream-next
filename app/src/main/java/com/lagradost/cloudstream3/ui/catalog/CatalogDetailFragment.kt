@@ -48,6 +48,7 @@ import androidx.lifecycle.lifecycleScope
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.ui.livetv.ChannelNumberDialog
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.CatalogInfo
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider
@@ -110,11 +111,20 @@ class CatalogDetailFragment : Fragment() {
     private var singleSeasonConfirmed = false
     private val enrichedEpisodes = mutableMapOf<Int,List<CatalogEpisodeMetadata>>()
     private var metadataJob: Job? = null
+    private var animeFillerJob: Job? = null
+    private var animeMetadataPage: LoadResponse? = null
+    private var localizedAnimeTitles = emptySet<Pair<Int,Int>>()
+    private val trackerEpisodeCoordinates = mutableSetOf<Pair<Int,Int>>()
+    private var publicEpisodeAttribution: String? = null
+    private var animeFillerCoordinates = emptySet<Pair<Int,Int>>()
     private var metadataSeason: Int? = null
     private var metadataProvider: CatalogEpisodeMetadataProvider? = null
     private var metadataSeries: TrackingTitle? = null
     private fun resetEpisodeMetadata() {
         metadataJob?.cancel(); metadataJob = null; metadataSeason = null
+        animeFillerJob?.cancel(); animeFillerJob = null; animeFillerCoordinates = emptySet()
+        animeMetadataPage = null; localizedAnimeTitles = emptySet(); publicEpisodeAttribution = null
+        trackerEpisodeCoordinates.clear()
         metadataProvider = null; metadataSeries = null; enrichedEpisodes.clear()
         localEpisodeMetadata = emptyMap(); explicitEpisodeCoordinates = emptySet(); unseasonedEpisodeNumbers = emptySet(); singleSeasonConfirmed = false
     }
@@ -150,6 +160,10 @@ class CatalogDetailFragment : Fragment() {
     private var episodePanel: LinearLayout? = null
     private var episodeRows: LinearLayout? = null
     private var seasonButton: TextView? = null
+    private var rangeButton: TextView? = null
+    private var jumpButton: TextView? = null
+    private var previousEpisodes: TextView? = null
+    private var nextEpisodes: TextView? = null
     private var episodeMessage: TextView? = null
     private var seasonPage = 0
     private var visibleSeason: Int? = null
@@ -270,6 +284,8 @@ class CatalogDetailFragment : Fragment() {
             overviewExpanded = data.getBoolean("overviewExpanded")
             coordinates = CatalogCoordinates(data.getInt("season", 1), data.getInt("episode", 1), data.getString("audio")?.let { runCatching { DubStatus.valueOf(it) }.getOrNull() })
             episodeTitle = data.getString("episodeTitle"); selectionChanged = data.getBoolean("selectionChanged")
+            visibleSeason = data.getInt("visibleEpisodeSeason").takeIf { data.containsKey("visibleEpisodeSeason") }
+            seasonPage = data.getInt("visibleEpisodePage", 0)
         }
         if (savedInstanceState == null && arguments?.containsKey("resumeId") == true && !selectionChanged) {
             coordinates = CatalogCoordinates(arguments?.getInt("resumeSeason",1) ?: 1, (arguments?.getInt("resumeEpisode",1) ?: 1).coerceAtLeast(1), arguments?.getInt("sourceParent")?.let(DataStoreHelper::getDub))
@@ -407,9 +423,17 @@ class CatalogDetailFragment : Fragment() {
         if (item.media.kind != TrackingKind.MOVIE || arguments?.getBoolean("sourceKindUnknown") == true) {
             val panel = column().apply { setPadding(0, dp(12), 0, 0) }
             episodePanel = panel
-            val heading = row(); heading.addView(label(22f, Color.WHITE, true).apply { setText(R.string.next_catalog_episodes) }, LinearLayout.LayoutParams(0,-2,1f))
-            seasonButton = button(R.string.season) { chooseSeason() }.also { heading.addView(it) }
-            panel.addView(heading)
+            val heading = label(22f, Color.WHITE, true).apply { setText(R.string.next_catalog_episodes) }
+            val season = button(R.string.season) { chooseSeason() }.also { seasonButton = it }
+            val jump = button(R.string.next_catalog_jump_episode) { jumpToEpisode() }.also { jumpButton = it }
+            val previous = button(R.string.next_catalog_prev_page) { changeEpisodePage(-1) }.apply {
+                text = "‹"; contentDescription = getString(R.string.next_catalog_prev_page)
+            }.also { previousEpisodes = it }
+            val range = button(R.string.next_catalog_episode_range) { chooseEpisodeRange() }.also { rangeButton = it }
+            val next = button(R.string.next_catalog_next_page) { changeEpisodePage(1) }.apply {
+                text = "›"; contentDescription = getString(R.string.next_catalog_next_page)
+            }.also { nextEpisodes = it }
+            panel.addView(episodeNavigationLayout(ctx, wide, heading, jump, season, previous, range, next), LinearLayout.LayoutParams(-1,-2))
             episodeMessage = textSpace(label(14f, 0xffbdbdbd.toInt()), 8).also(panel::addView)
             episodeRows = column().also(panel::addView)
             lower.addView(panel)
@@ -440,7 +464,7 @@ class CatalogDetailFragment : Fragment() {
         overviewView?.apply { text = details?.localizedOverview ?: source?.plot ?: data.overview ?: item.overview; isVisible = !text.isNullOrBlank() }
         overviewHasMore = false
         overviewView?.post { updateOverviewLink() }
-        attribution?.text = listOfNotNull(source?.apiName, TrackingRegistry.active(profile)?.name?.takeIf { details != null }).distinct().joinToString(" · ")
+        updateAttribution()
         sourceSelect?.text = getString(R.string.next_catalog_source_selected, arguments?.getString("sourceApi").orEmpty())
         updateActions(); updatePreviewControls()
     }
@@ -449,7 +473,7 @@ class CatalogDetailFragment : Fragment() {
         val provider = TrackingRegistry.active(profile) as? CatalogMetadataProvider ?: return
         if (info != null || infoJob?.isActive == true || item.media.ids.isEmpty()) return
         val identity = TrackingRegistry.identity(profile)
-        val lang = Locale.getDefault().language
+        val lang = resources.configuration.locales[0].language
         infoJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { provider.details(identity, item.media, lang) }
@@ -546,7 +570,7 @@ class CatalogDetailFragment : Fragment() {
         val url = arguments?.getString("sourceUrl") ?: return
         val host = APIHolder.getApiFromNameNull(name)
         if (host == null) { status?.isVisible = true; status?.setText(R.string.next_catalog_no_sources); if (entry?.media?.ids?.isNotEmpty() == true) play?.isEnabled = true; return }
-        if (sourcePage?.apiName == name && sourcePage?.url == url) { renderInfo(); hydrate(); maybePreview(); return }
+        if (sourcePage?.apiName == name && sourcePage?.url == url) { sourcePage?.let(::requestAnimeFillers); renderInfo(); hydrate(); maybePreview(); return }
         status?.isVisible = true; status?.setText(R.string.next_tracking_loading)
         sourceJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
@@ -591,6 +615,7 @@ class CatalogDetailFragment : Fragment() {
                         episodes.orEmpty().sortedWith(compareBy({ it.season }, { it.episode })).firstOrNull()?.let { coordinates = coordinates.copy(season = it.season, episode = it.episode) }
                     }
                     renderEpisodes()
+                    requestAnimeFillers(page)
                 }
                 status?.isVisible = false; renderInfo(); hydrate(); maybePreview()
                 if (arguments?.getBoolean("autoResume") == true) {
@@ -688,32 +713,116 @@ class CatalogDetailFragment : Fragment() {
             visibleSeason = seasons[which]; seasonPage = 0; renderEpisodes(); seasonButton?.requestFocus()
         }.setNeutralButton(R.string.next_catalog_manual) { _, _ -> manualEpisodes() }.setNegativeButton(android.R.string.cancel, null).show()
     }
+    private fun episodePages(): EpisodePages? {
+        val items = episodes.orEmpty()
+        val season = visibleSeason?.takeIf { s -> items.any { it.season == s } }
+            ?: coordinates.season.takeIf { s -> items.any { it.season == s } }
+            ?: items.minOfOrNull { it.season } ?: return null
+        return EpisodePages(items, season)
+    }
+    private fun changeEpisodePage(delta: Int) {
+        val pages = episodePages() ?: return
+        if (pages.pages.isEmpty()) return
+        seasonPage = (seasonPage + delta).coerceIn(0, pages.pages.lastIndex)
+        renderEpisodes()
+        rangeButton?.requestFocus()
+    }
+    private fun chooseEpisodeRange() {
+        val pages = episodePages() ?: return
+        val labels = pages.pages.indices.map { index ->
+            val range = requireNotNull(pages.range(index))
+            getString(R.string.next_catalog_range_label, range.first, range.last)
+        }.toTypedArray()
+        AlertDialog.Builder(requireContext()).setTitle(R.string.next_catalog_episode_range)
+            .setSingleChoiceItems(labels, seasonPage) { dialog,index ->
+                dialog.dismiss(); seasonPage = index; visibleSeason = pages.season; renderEpisodes(); rangeButton?.requestFocus()
+            }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+    private fun jumpToEpisode() {
+        val pages = episodePages() ?: return
+        ChannelNumberDialog.show(requireContext(), R.string.next_catalog_jump_episode,
+            R.string.next_catalog_episode_number_hint, R.string.next_catalog_episode_not_found) { number ->
+            val target = pages.pageOf(number) ?: return@show false
+            visibleSeason = pages.season; seasonPage = target; renderEpisodes()
+            episodeRows?.post {
+                episodeRows?.findViewWithTag<View>("episode:${pages.season}:$number")?.let { row ->
+                    row.requestFocus()
+                    row.requestRectangleOnScreen(android.graphics.Rect(0,0,row.width,row.height),false)
+                }
+            }
+            true
+        }
+    }
     private fun requestSeasonMetadata(season: Int) {
+        // Anime metadata uses MAL/AniList coordinates, not arbitrary tracker seasons.
+        (sourcePage as? AnimeLoadResponse)?.let { requestAnimeFillers(it); return }
         val media = entry?.media ?: return
-        val provider = TrackingRegistry.active(profile) as? CatalogEpisodeMetadataProvider ?: return
+        val provider = TrackingRegistry.active(profile) as? CatalogEpisodeMetadataProvider
         if (media.ids.isEmpty() && media.year == null) return
         if (metadataProvider !== provider || metadataSeries != media) {
             metadataJob?.cancel(); metadataJob = null; metadataSeason = null; enrichedEpisodes.clear()
-            metadataProvider = provider; metadataSeries = media; singleSeasonConfirmed = false
+            metadataProvider = provider; metadataSeries = media; singleSeasonConfirmed = false; trackerEpisodeCoordinates.clear()
         }
         if (enrichedEpisodes.containsKey(season) || (metadataSeason == season && metadataJob?.isActive == true)) return
         metadataJob?.cancel()
         metadataSeason = season
-        val identity = TrackingRegistry.identity(profile)
-        val language = Locale.getDefault().language
+        val identity = provider?.let { TrackingRegistry.identity(profile) }
+        val language = resources.configuration.locales[0].language
+        val page = sourcePage
+        val localCoordinates = explicitEpisodeCoordinates
+        val unseasoned = unseasonedEpisodeNumbers
         metadataJob = viewLifecycleOwner.lifecycleScope.launch {
-            val canConfirm = season == 1 && unseasonedEpisodeNumbers.isNotEmpty()
-            val result = try { withContext(Dispatchers.IO) {
-                val rich = EpisodeMetadata.fetch(identity,provider,media,season,language)
-                val single = if (canConfirm && rich.isNotEmpty()) runCatching { provider.episodes(identity,media).map { it.season }.filter { it > 0 }.toSet() == setOf(1) }.getOrDefault(false) else false
-                rich to single
-            } }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList<CatalogEpisodeMetadata>() to false }
-            if (DataStoreHelper.currentAccount != profile || TrackingRegistry.active(profile) !== provider || metadataSeries != media || metadataSeason != season) return@launch
-            if (season == 1) singleSeasonConfirmed = result.second
-            enrichedEpisodes[season] = result.first
+            val result = withContext(Dispatchers.IO) {
+                val rich = if (provider != null && identity != null) try { EpisodeMetadata.fetch(identity,provider,media,season,language) }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } else emptyList()
+                val canConfirm = season == 1 && unseasoned.isNotEmpty()
+                val single = if (canConfirm && rich.isNotEmpty() && provider != null && identity != null) {
+                    try { provider.episodes(identity,media).map { it.season }.filter { it > 0 }.toSet() == setOf(1) }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                } else false
+                val fallback = if (rich.isEmpty() || rich.any { !EpisodeMetadata.meaningful(it.title) }) EpisodeTitleCatalog.television(media) else emptyList()
+                val fallbackSingle = canConfirm && fallback.isNotEmpty() && fallback.mapNotNull { it.season }.filter { it > 0 }.toSet() == setOf(1)
+                val extra = fallback.filter { it.season == season && it.number != null &&
+                    (page == null || (season to it.number) in localCoordinates || fallbackSingle && it.number in unseasoned) }
+                    .map { it.metadata(season to requireNotNull(it.number),language) }
+                val accepted = rich.filter { page == null || (season to it.episode) in localCoordinates || single && it.episode in unseasoned }
+                val indexed = extra.associateBy { it.episode }
+                val merged = accepted.map { EpisodeMetadata.merge(it,indexed[it.episode]) } + extra.filter { item -> accepted.none { it.episode == item.episode } }
+                Triple(merged,single || fallbackSingle,accepted.map { it.season to it.episode }.toSet()) to extra.isNotEmpty()
+            }
+            if (DataStoreHelper.currentAccount != profile || (TrackingRegistry.active(profile) as? CatalogEpisodeMetadataProvider) !== provider || sourcePage !== page || metadataSeries != media || metadataSeason != season) return@launch
+            if (season == 1) singleSeasonConfirmed = result.first.second
+            enrichedEpisodes[season] = result.first.first
+            trackerEpisodeCoordinates.removeAll { it.first == season }; trackerEpisodeCoordinates.addAll(result.first.third)
+            if (result.second) publicEpisodeAttribution = "TVmaze (CC BY-SA)"
+            updateAttribution()
             renderEpisodes()
         }
+    }
+    private fun requestAnimeFillers(page: LoadResponse) {
+        if (page !is AnimeLoadResponse || animeFillerJob?.isActive == true || animeMetadataPage === page) return
+        val numbered = page.episodes.values.flatten().mapNotNull { ep -> ep.episode?.let { (ep.season ?: 1) to it } }.toSet()
+        val local = localEpisodeMetadata.filterKeys { it in numbered }.values.toList()
+        val language = resources.configuration.locales[0].toLanguageTag()
+        animeMetadataPage = page
+        animeFillerJob = viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val metadata = EpisodeTitleCatalog.anime(page,local)
+                val fillers = AnimeEpisodeIdentity.fillers(page,allowNetwork=false,resolved=metadata.identity)
+                metadata to fillers
+            }
+            if (sourcePage !== page || DataStoreHelper.currentAccount != profile) return@launch
+            animeFillerCoordinates = result.second
+            enrichedEpisodes.clear()
+            val matches = result.first.matches
+            localizedAnimeTitles = matches.filterValues { it.record.localized(language) != null }.keys
+            enrichedEpisodes.putAll(matches.map { (coordinate, match) -> match.record.metadata(coordinate,language) }.groupBy { it.season })
+            if (matches.isNotEmpty()) publicEpisodeAttribution = "AniZip"
+            updateAttribution(); renderEpisodes()
+        }
+    }
+    private fun updateAttribution() {
+        attribution?.text = listOfNotNull(sourcePage?.apiName, TrackingRegistry.active(profile)?.name?.takeIf { info != null }, publicEpisodeAttribution).distinct().joinToString(" · ")
     }
     private fun renderEpisodes() {
         val rows = episodeRows ?: return
@@ -724,19 +833,38 @@ class CatalogDetailFragment : Fragment() {
         val season = visibleSeason?.takeIf { it in seasons } ?: coordinates.season.takeIf { it in seasons } ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()
         seasonButton?.apply { text = season?.let { getString(R.string.next_catalog_season_number, it) } ?: getString(R.string.next_catalog_manual); isEnabled = !episodeLoading }
         episodeMessage?.apply { isVisible = episodeLoading || items.isEmpty(); setText(if (episodeLoading) R.string.next_tracking_loading else R.string.next_catalog_episodes_unavailable) }
+        listOf(rangeButton, jumpButton, previousEpisodes, nextEpisodes).forEach { it?.isVisible = season != null }
         if (season == null) return
         requestSeasonMetadata(season)
         val remote = enrichedEpisodes[season].orEmpty().associateBy { it.episode }
-        val list = items.filter { it.season == season }.sortedBy { it.episode }
-        val maxPage = ((list.size - 1).coerceAtLeast(0)) / 10
+        val pages = EpisodePages(items, season)
+        if (visibleSeason != season) {
+            visibleSeason = season
+            seasonPage = if (coordinates.season == season) pages.pageOf(coordinates.episode) ?: 0 else 0
+        }
+        val maxPage = pages.pages.lastIndex.coerceAtLeast(0)
         seasonPage = seasonPage.coerceIn(0, maxPage)
-        for (episode in list.drop(seasonPage * 10).take(10)) {
+        rangeButton?.text = pages.range(seasonPage)?.let { getString(R.string.next_catalog_range_label,it.first,it.last) } ?: getString(R.string.next_catalog_episode_range)
+        previousEpisodes?.isEnabled = seasonPage > 0
+        nextEpisodes?.isEnabled = seasonPage < maxPage
+        for (episode in pages.pages.getOrNull(seasonPage).orEmpty()) {
             val key = episode.season to episode.episode
-            val local = localEpisodeMetadata[key] ?: CatalogEpisodeMetadata(episode.season,episode.episode,episode.title,null,null,null,null,null)
+            val original = localEpisodeMetadata[key] ?: CatalogEpisodeMetadata(episode.season,episode.episode,episode.title,null,null,null,null,null)
+            val filler = key in animeFillerCoordinates || AnimeEpisodeIdentity.sourceFiller(original.title)
+            val local = original.copy(title=AnimeEpisodeIdentity.displayName(original.title))
             val details = if (sourcePage == null) {
                 // The catalog title is already bound to this tracker's episode coordinates; prefer localized titles.
-                remote[episode.episode]?.let { EpisodeMetadata.merge(local.copy(title=null),it) } ?: local
-            } else EpisodeMetadata.merge(local, remote[episode.episode]?.takeIf { key in explicitEpisodeCoordinates || (singleSeasonConfirmed && episode.season == 1 && episode.episode in unseasonedEpisodeNumbers) })
+                EpisodeMetadata.merge(local,remote[episode.episode],preferLocalizedTitle=key in trackerEpisodeCoordinates)
+            } else if (sourcePage is AnimeLoadResponse) {
+                val sourceLanguage = APIHolder.getApiFromNameNull(sourcePage?.apiName)?.lang
+                EpisodeMetadata.merge(local,remote[episode.episode],preferLocalizedTitle=key in localizedAnimeTitles &&
+                    !sourceLanguage.equals(resources.configuration.locales[0].language,true))
+            }
+            else {
+                val sourceLanguage = APIHolder.getApiFromNameNull(sourcePage?.apiName)?.lang
+                val localized = key in trackerEpisodeCoordinates && sourceLanguage != null && !sourceLanguage.equals(resources.configuration.locales[0].language,true)
+                EpisodeMetadata.merge(local, remote[episode.episode]?.takeIf { key in explicitEpisodeCoordinates || (singleSeasonConfirmed && episode.season == 1 && episode.episode in unseasonedEpisodeNumbers) },preferLocalizedTitle=localized)
+            }
             val title = details.title ?: getString(R.string.next_catalog_episode_number, episode.episode)
             val selected = coordinates.season == episode.season && coordinates.episode == episode.episode
             val line = row().apply {
@@ -760,21 +888,14 @@ class CatalogDetailFragment : Fragment() {
             line.addView(thumbnail, LinearLayout.LayoutParams(dp(112),dp(63)).apply { marginEnd = dp(12) })
             val textColumn = column()
             textColumn.addView(label(16f, Color.WHITE, true).apply { text = title; maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-            val infoLine = listOfNotNull(details.runtimeMinutes?.let { getString(R.string.next_episode_runtime,it) },details.rating?.let { "★ " + String.format(Locale.getDefault(),"%.1f",it) }).joinToString(" · ")
+            val infoLine = listOfNotNull(if (filler) getString(R.string.filler) else null,details.runtimeMinutes?.let { getString(R.string.next_episode_runtime,it) },details.rating?.let { "★ " + String.format(Locale.getDefault(),"%.1f",it) }).joinToString(" · ")
             if (infoLine.isNotEmpty()) textColumn.addView(label(12f,0xffbbbbbb.toInt()).apply { text = infoLine })
             details.overview?.takeIf { it.isNotBlank() }?.let { overview -> textColumn.addView(label(13f,0xffcccccc.toInt()).apply { text = overview; maxLines=2; ellipsize=TextUtils.TruncateAt.END }) }
             line.addView(textColumn, LinearLayout.LayoutParams(0,-2,1f))
             line.addView(label(17f, Color.WHITE).apply { text = "▶" })
-            line.contentDescription = getString(R.string.next_catalog_episode_selection, episode.season, episode.episode) + " · " + title + " · " + getString(R.string.next_catalog_play)
+            line.contentDescription = listOfNotNull(getString(R.string.next_catalog_episode_selection, episode.season, episode.episode),title,if (filler) getString(R.string.filler) else null,getString(R.string.next_catalog_play)).joinToString(" · ")
             rows.addView(line, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(6) })
             if (focusedTag != null && line.tag == focusedTag) line.requestFocus()
-        }
-        if (maxPage > 0) {
-            val controls = row()
-            val prev = button(R.string.next_catalog_prev_page) { seasonPage--; renderEpisodes(); seasonButton?.requestFocus() }.apply { isEnabled = seasonPage > 0 }
-            val next = button(R.string.next_catalog_next_page) { seasonPage++; renderEpisodes(); seasonButton?.requestFocus() }.apply { isEnabled = seasonPage < maxPage }
-            controls.addView(prev); controls.addView(label(14f,0xffbbbbbb.toInt()).apply { text = "${seasonPage + 1} / ${maxPage + 1}" }); controls.addView(next)
-            rows.addView(controls)
         }
     }
     private fun manualEpisodes() {
@@ -814,9 +935,12 @@ class CatalogDetailFragment : Fragment() {
                 withTimeoutOrNull(4000L) { infoJob?.join() }
                 val current = entry ?: item
                 if (future(current) || sourcePage?.comingSoon == true) { status?.setText(R.string.next_catalog_no_playable); return@launch }
-                val resolver = CatalogResolver(ctx, current.media, info?.aliases.orEmpty(), sourcePage)
-                if (resolver.names.isEmpty()) { status?.setText(R.string.next_catalog_no_sources); return@launch }
                 val selected = coordinates
+                val trackerMeta = enrichedEpisodes[selected.season]?.firstOrNull { it.episode == selected.episode }
+                val originalTitle = episodes.orEmpty().firstOrNull { it.season == selected.season && it.episode == selected.episode }?.title
+                val hint = CatalogEpisodeHint(listOfNotNull(episodeTitle,originalTitle,trackerMeta?.title).distinct(),trackerMeta?.firstAiredMs)
+                val resolver = CatalogResolver(ctx, current.media, info?.aliases.orEmpty(), sourcePage, animeFillerCoordinates,hint)
+                if (resolver.names.isEmpty()) { status?.setText(R.string.next_catalog_no_sources); return@launch }
                 val first = withContext(Dispatchers.IO) {
                     resolver.first(selected) { name -> statusView?.post { if (isAdded && status === statusView) statusView?.text = getString(R.string.next_catalog_checking, name) } }
                 }
@@ -829,7 +953,7 @@ class CatalogDetailFragment : Fragment() {
                 val episodeArtwork = resolved.episodes.drop(resolved.selectedIndex).take(2).map { ep ->
                     val coordinate = (ep.season ?: 1) to ep.episode
                     val trackerImage = enrichedEpisodes[coordinate.first]?.firstOrNull { it.episode == coordinate.second }?.imageUrl
-                    val safe = ep.season != null && (sourcePage == null || coordinate in explicitEpisodeCoordinates || (singleSeasonConfirmed && coordinate.first == 1 && coordinate.second in unseasonedEpisodeNumbers))
+                    val safe = sourcePage !is AnimeLoadResponse && ep.season != null && (sourcePage == null || coordinate in explicitEpisodeCoordinates || (singleSeasonConfirmed && coordinate.first == 1 && coordinate.second in unseasonedEpisodeNumbers))
                     ep to ResumeArtwork.image(trackerImage?.takeIf { safe },true)
                 }
                 withContext(Dispatchers.IO) {
@@ -863,6 +987,8 @@ class CatalogDetailFragment : Fragment() {
         outState.putBoolean("overviewExpanded", overviewExpanded)
         outState.putInt("season", coordinates.season); outState.putInt("episode", coordinates.episode)
         outState.putString("audio", coordinates.audio?.name); outState.putString("episodeTitle", episodeTitle); outState.putBoolean("selectionChanged", selectionChanged)
+        visibleSeason?.let { outState.putInt("visibleEpisodeSeason",it) }
+        outState.putInt("visibleEpisodePage",seasonPage)
     }
     override fun onDestroyView() {
         stopPreview(); preview = null; previewButton = null; muteButton = null; previewFallback = null; like = null; dislike = null; sourceSelect = null
@@ -871,7 +997,10 @@ class CatalogDetailFragment : Fragment() {
         playback?.cancel(); episodeJob?.cancel(); infoJob?.cancel(); playback = null; episodeJob = null; infoJob = null
         play = null; save = null; selection = null; audio = null; remind = null; status = null; spinner = null; cancel = null
         art = null; titleView = null; metaView = null; taglineView = null; overviewView = null; overviewAction = null; attribution = null
+        animeFillerJob?.cancel(); animeFillerJob = null
+        animeMetadataPage = null
         episodePanel = null; episodeRows = null; seasonButton = null; episodeMessage = null
+        rangeButton = null; jumpButton = null; previousEpisodes = null; nextEpisodes = null
         super.onDestroyView()
     }
 }

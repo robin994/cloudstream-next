@@ -60,6 +60,18 @@ class FullAppContract(unittest.TestCase):
                         self.assertEqual(len(added), 1)
                         self.assertEqual(added[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.catalog.' + fragment)
                         tree.remove(added[0])
+                    live = [node for node in tree if node.get(ANDROID + 'id') == '@+id/navigation_live_tv']
+                    self.assertEqual(len(live), 1)
+                    self.assertEqual(live[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.livetv.LiveTvFragment')
+                    tree.remove(live[0])
+                    tv_settings = [node for node in tree if node.get(ANDROID + 'id') == '@+id/navigation_settings_tv']
+                    self.assertEqual(len(tv_settings), 1)
+                    self.assertEqual(tv_settings[0].get(ANDROID + 'name'), 'com.lagradost.cloudstream3.ui.livetv.LiveTvSettingsFragment')
+                    tree.remove(tv_settings[0])
+                    tv_settings_action = [node for node in tree if node.get(ANDROID + 'id') == '@+id/action_navigation_global_to_navigation_settings_tv']
+                    self.assertEqual(len(tv_settings_action), 1)
+                    self.assertEqual(tv_settings_action[0].get(APP + 'destination'), '@id/navigation_settings_tv')
+                    tree.remove(tv_settings_action[0])
                     # Only the main Library renderer changes. The upstream implementation remains explicitly reachable.
                     library = next(node for node in tree if node.get(ANDROID+'id') == '@+id/navigation_library')
                     self.assertEqual(library.get(ANDROID+'name'), 'com.lagradost.cloudstream3.ui.catalog.NextLibraryFragment')
