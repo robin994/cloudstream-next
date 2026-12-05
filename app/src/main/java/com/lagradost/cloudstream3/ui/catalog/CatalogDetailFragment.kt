@@ -52,6 +52,7 @@ import com.lagradost.cloudstream3.ui.livetv.ChannelNumberDialog
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.CatalogInfo
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider
+import com.lagradost.cloudstream3.tracking.CatalogRelatedProvider
 import com.lagradost.cloudstream3.tracking.CatalogEpisode
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeProvider
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata
@@ -131,6 +132,11 @@ class CatalogDetailFragment : Fragment() {
     private var playback: Job? = null
     private var episodeJob: Job? = null
     private var infoJob: Job? = null
+    private var relatedJob: Job? = null
+    private data class RelatedRequest(val profile: String, val identity: String, val provider: CatalogRelatedProvider, val media: TrackingTitle)
+    private var relatedRequest: RelatedRequest? = null
+    private var franchiseShelf: CatalogRelatedShelf? = null
+    private var relatedShelf: CatalogRelatedShelf? = null
     private var sourceJob: Job? = null
     private var sourcePage: LoadResponse? = null
     private var sourceSelect: TextView? = null
@@ -441,6 +447,12 @@ class CatalogDetailFragment : Fragment() {
         }
         val alternatives = sourceAlternatives()
         if (alternatives.size > 1) sourceSelect = button(R.string.next_catalog_primary_source) { chooseSource() }.also(lower::addView)
+        franchiseShelf = CatalogRelatedShelf(ctx,wide) { item ->
+            if (DataStoreHelper.currentAccount == profile) activity.navigate(R.id.navigation_catalog_detail,arguments(item))
+        }.also { lower.addView(it,LinearLayout.LayoutParams(-1,-2)) }
+        relatedShelf = CatalogRelatedShelf(ctx,wide) { item ->
+            if (DataStoreHelper.currentAccount == profile) activity.navigate(R.id.navigation_catalog_detail,arguments(item))
+        }.also { lower.addView(it,LinearLayout.LayoutParams(-1,-2)) }
         attribution = textSpace(label(12f, 0xff888888.toInt()), 20).also(lower::addView)
         body.addView(lower)
         renderInfo()
@@ -453,6 +465,7 @@ class CatalogDetailFragment : Fragment() {
         val data = details?.entry ?: item
         val source = sourcePage
         titleView?.text = details?.localizedTitle ?: source?.name ?: data.media.title
+        franchiseShelf?.setHeading(getString(R.string.next_catalog_franchise,titleView?.text ?: data.media.title))
         val artwork = data.backdropUrl ?: source?.backgroundPosterUrl ?: item.backdropUrl ?: source?.posterUrl ?: data.media.posterUrl ?: item.media.posterUrl
         art?.loadImage(artwork, source?.posterHeaders?.takeIf { artwork == source.posterUrl || artwork == source.backgroundPosterUrl })
         val kind = getString(when (item.media.kind) { TrackingKind.MOVIE -> R.string.movies; TrackingKind.SHOW -> R.string.tv_series; TrackingKind.ANIME -> R.string.anime })
@@ -480,9 +493,38 @@ class CatalogDetailFragment : Fragment() {
                 if (DataStoreHelper.currentAccount == profile && TrackingRegistry.active(profile) === provider && result != null && CatalogIdentity.same(item.media, result.entry.media)) {
                     info = result
                     entry = item.copy(media = item.media.copy(ids = result.entry.media.ids + item.media.ids), releaseAtMs = item.releaseAtMs ?: result.entry.releaseAtMs)
-                    renderInfo(); maybePreview()
+                    renderInfo(); maybePreview(); requestRelated()
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { /* retain the initial catalog entry */ }
+        }
+    }
+    private fun clearRelated() {
+        relatedJob?.cancel(); relatedJob = null; relatedRequest = null
+        val hadFocus = relatedShelf?.hasFocus() == true || franchiseShelf?.hasFocus() == true
+        franchiseShelf?.submit(emptyList())
+        relatedShelf?.submit(emptyList())
+        if (hadFocus && rangeButton?.requestFocus() != true) play?.requestFocus()
+    }
+    private fun requestRelated() {
+        if (relatedShelf == null) return
+        val media = entry?.media
+        val provider = TrackingRegistry.active(profile) as? CatalogRelatedProvider
+        if (media == null || provider == null || DataStoreHelper.currentAccount != profile ||
+            arguments?.getString("sourceUrl") != null && sourcePage == null) { clearRelated(); return }
+        val request = RelatedRequest(profile,TrackingRegistry.identity(profile),provider,media.copy(posterUrl=null))
+        if (relatedRequest == request) return
+        clearRelated(); relatedRequest = request
+        relatedJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val items = withContext(Dispatchers.IO) { CatalogRelated.fetch(request.identity,provider,request.media) }
+                if (relatedRequest == request && DataStoreHelper.currentAccount == request.profile && TrackingRegistry.active(profile) === provider) {
+                    franchiseShelf?.setHeading(getString(R.string.next_catalog_franchise,titleView?.text ?: request.media.title))
+                    franchiseShelf?.submit(items.franchise)
+                    relatedShelf?.submit(items.recommendations)
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (relatedRequest == request) { relatedRequest = null; franchiseShelf?.submit(emptyList()); relatedShelf?.submit(emptyList()) }
+            }
         }
     }
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -491,6 +533,10 @@ class CatalogDetailFragment : Fragment() {
         if (savedInstanceState == null) view.post { if (isAdded && this.view === view) (view as? ScrollView)?.scrollTo(0, 0) }
         if (arguments?.getString("sourceUrl") != null) loadSource() else {
             hydrate(); if (entry?.media?.kind != TrackingKind.MOVIE) fetchEpisodes()
+        }
+        requestRelated()
+        viewLifecycleOwner.lifecycleScope.launch {
+            TrackingRegistry.providers.revision.collect { requestRelated() }
         }
         if (savedInstanceState == null && arguments?.containsKey("cloudResumePercent") == true && validCloudResume()) {
             startPlayback()
@@ -570,7 +616,7 @@ class CatalogDetailFragment : Fragment() {
         val url = arguments?.getString("sourceUrl") ?: return
         val host = APIHolder.getApiFromNameNull(name)
         if (host == null) { status?.isVisible = true; status?.setText(R.string.next_catalog_no_sources); if (entry?.media?.ids?.isNotEmpty() == true) play?.isEnabled = true; return }
-        if (sourcePage?.apiName == name && sourcePage?.url == url) { sourcePage?.let(::requestAnimeFillers); renderInfo(); hydrate(); maybePreview(); return }
+        if (sourcePage?.apiName == name && sourcePage?.url == url) { sourcePage?.let(::requestAnimeFillers); renderInfo(); hydrate(); maybePreview(); requestRelated(); return }
         status?.isVisible = true; status?.setText(R.string.next_tracking_loading)
         sourceJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
@@ -617,7 +663,7 @@ class CatalogDetailFragment : Fragment() {
                     renderEpisodes()
                     requestAnimeFillers(page)
                 }
-                status?.isVisible = false; renderInfo(); hydrate(); maybePreview()
+                status?.isVisible = false; renderInfo(); hydrate(); maybePreview(); requestRelated()
                 if (arguments?.getBoolean("autoResume") == true) {
                     arguments?.putBoolean("autoResume", false)
                     startPlayback()
@@ -671,7 +717,7 @@ class CatalogDetailFragment : Fragment() {
             } catch (e: CancellationException) { throw e } catch (_: Exception) { preview?.release(); previewState=PreviewState.UNAVAILABLE; updatePreviewControls() }
         }
     }
-    override fun onResume() { super.onResume(); view?.post { if (isAdded) { maybePreview(); preview?.viewportChanged() } } }
+    override fun onResume() { super.onResume(); view?.post { if (isAdded && view != null) { maybePreview(); preview?.viewportChanged(); requestRelated() } } }
     override fun onPause() { stopPreview(); previewAttempted=false; super.onPause() }
     private fun chooseAudio() {
         val values = listOf(null, DubStatus.Subbed, DubStatus.Dubbed)
@@ -1002,6 +1048,7 @@ class CatalogDetailFragment : Fragment() {
         outState.putInt("visibleEpisodePage",seasonPage)
     }
     override fun onDestroyView() {
+        relatedJob?.cancel(); relatedJob = null; relatedRequest = null; relatedShelf = null; franchiseShelf = null
         stopPreview(); preview = null; previewButton = null; muteButton = null; previewFallback = null; like = null; dislike = null; sourceSelect = null
         sourceJob?.cancel(); sourceJob = null
         metadataJob?.cancel(); metadataJob = null; metadataSeason = null

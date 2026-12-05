@@ -80,6 +80,7 @@ See the [latest release notes](https://github.com/robin994/cloudstream-next/rele
 - Search across installed sources and the selected metadata catalog, with catalog results clearly distinguished from playable source results.
 - Source-specific categories and media filters, including anime audio variants when supported.
 - Configurable preferred playback source and fallback order, with conservative title and episode matching.
+- Separate More from [title] and You might also like shelves on movie, series and anime details: explicitly linked franchise works from Wikidata are ordered by release date (oldest first), while Trakt recommendations keep their own order. Empty shelves are hidden.
 - Unified My List and Continue Watching shelves, with artwork and progress bars; empty personal shelves are hidden.
 - Release reminders and local Like/Dislike feedback for compatible catalog services.
 

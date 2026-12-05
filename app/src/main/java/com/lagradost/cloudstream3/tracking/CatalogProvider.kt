@@ -17,6 +17,16 @@ interface CatalogMetadataProvider : CatalogProvider {
     fun details(profileId: String, media: TrackingTitle, language: String): CatalogInfo?
 }
 
+/** Optional title-specific recommendations; similarity does not imply a franchise relationship. */
+interface CatalogRelatedProvider : CatalogProvider {
+    fun related(profileId: String, media: TrackingTitle, limit: Int): List<CatalogEntry>
+}
+
+/** Optional extension of related metadata without changing the existing provider ABI. */
+interface CatalogFranchiseProvider : CatalogRelatedProvider {
+    fun relatedSections(profileId: String, media: TrackingTitle, limit: Int): CatalogRelatedSections
+}
+
 /** Only preview metadata; never exposes a full movie or episode as a trailer. */
 interface CatalogTrailerProvider : CatalogProvider {
     fun trailers(profileId: String, media: TrackingTitle): List<com.lagradost.cloudstream3.TrailerData>

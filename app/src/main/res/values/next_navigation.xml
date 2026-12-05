@@ -126,6 +126,8 @@
     <string name="next_catalog_my_list">My list</string>
     <string name="next_catalog_continue">Continue watching</string>
     <string name="next_catalog_recommended">Recommended for you</string>
+    <string name="next_catalog_related">You might also like</string>
+    <string name="next_catalog_franchise">More from %1$s</string>
     <string name="next_catalog_upcoming">Upcoming releases</string>
     <string name="next_catalog_popular">Popular</string>
     <string name="next_catalog_trending">Trending now</string>

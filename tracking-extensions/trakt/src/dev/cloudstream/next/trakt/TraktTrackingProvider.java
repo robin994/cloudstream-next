@@ -16,6 +16,8 @@ import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata;
 import com.lagradost.cloudstream3.tracking.CatalogLibraryProvider;
 import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider;
+import com.lagradost.cloudstream3.tracking.CatalogFranchiseProvider;
+import com.lagradost.cloudstream3.tracking.CatalogRelatedSections;
 import com.lagradost.cloudstream3.tracking.TrackingTasteProvider;
 import com.lagradost.cloudstream3.tracking.CatalogTrailerProvider;
 import com.lagradost.cloudstream3.TrailerData;
@@ -33,7 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisodeMetadataProvider, CatalogLibraryProvider, CatalogMetadataProvider, TrackingTasteProvider, CatalogTrailerProvider {
+final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisodeMetadataProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -63,6 +65,14 @@ final class TraktTrackingProvider implements PlaybackSyncProvider, CatalogEpisod
     @Override public CatalogInfo details(String profile,TrackingTitle media,String language){
         try {check();return api.details(session.client(profile),null,media,language);}
         catch(Exception e){throw new IllegalStateException("Trakt title details unavailable",e);}
+    }
+    @Override public List<CatalogEntry> related(String profile,TrackingTitle media,int limit){
+        try {check();return api.related(session.client(profile),media,limit);}
+        catch(Exception e){throw new IllegalStateException("Trakt related titles unavailable",e);}
+    }
+    @Override public CatalogRelatedSections relatedSections(String profile,TrackingTitle media,int limit){
+        try {check();return api.relatedSections(session.client(profile),media,limit);}
+        catch(Exception e){throw new IllegalStateException("Trakt related titles unavailable",e);}
     }
     @Override public List<CatalogEpisode> episodes(String profile,TrackingTitle title){
         try {String token=access(profile);return api.episodes(session.client(profile),token,title);}

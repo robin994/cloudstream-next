@@ -1,6 +1,7 @@
 package dev.cloudstream.next.trakt;
 
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
+import com.lagradost.cloudstream3.tracking.CatalogRelatedSections;
 import com.lagradost.cloudstream3.tracking.CatalogInfo;
 import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
 import com.lagradost.cloudstream3.TrailerData;
@@ -52,11 +53,16 @@ final class TraktApi {
     }
     interface Transport { Reply call(boolean auth, String path, String clientId, String token, JSONObject data) throws Exception; }
     interface DeleteTransport { Reply call(String path,String clientId,String token)throws Exception; }
+    interface FranchiseLookup { List<TrackingTitle> find(TrackingTitle target) throws Exception; }
     private final Transport transport;
     private final DeleteTransport deleteTransport;
-    TraktApi() { this(TraktApi::http,(path,client,token)->http(false,path,client,token,null,"DELETE")); }
+    private final FranchiseLookup franchiseLookup;
+    TraktApi() { this(TraktApi::http,(path,client,token)->http(false,path,client,token,null,"DELETE"),WikidataFranchises::find); }
     TraktApi(Transport transport) { this(transport,(path,client,token)->{throw new IllegalStateException("No test delete transport");}); }
-    TraktApi(Transport transport,DeleteTransport deleteTransport) { this.transport=transport;this.deleteTransport=deleteTransport; }
+    TraktApi(Transport transport,DeleteTransport deleteTransport) { this(transport,deleteTransport,null); }
+    TraktApi(Transport transport,DeleteTransport deleteTransport,FranchiseLookup franchiseLookup) {
+        this.transport=transport;this.deleteTransport=deleteTransport;this.franchiseLookup=franchiseLookup;
+    }
     Reply auth(String path, String clientId, JSONObject data) throws Exception { return transport.call(true, path, clientId, null, data); }
     private volatile long retryUntil;
     private Reply api(String path, String clientId, String token, JSONObject data) throws Exception {
@@ -255,8 +261,8 @@ final class TraktApi {
     private static String normalized(String value) {
         return java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFKD).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
     }
-    private static boolean sameShow(TrackingTitle expected,TrackingTitle found,boolean requireId) {
-        if(found==null || found.getKind()==TrackingKind.MOVIE)return false;
+    private static boolean sameMedia(TrackingTitle expected,TrackingTitle found,boolean requireId) {
+        if(found==null || (found.getKind()==TrackingKind.MOVIE)!=(expected.getKind()==TrackingKind.MOVIE))return false;
         boolean shared=false;
         for(Map.Entry<String,String> id:expected.getIds().entrySet()) {
             String other=found.getIds().get(id.getKey());
@@ -268,14 +274,20 @@ final class TraktApi {
     }
     private String showId(String client,String token,TrackingTitle target)throws Exception {
         if(target.getKind()==TrackingKind.MOVIE)return null;
+        return mediaId(client,token,target);
+    }
+    private String mediaId(String client,String token,TrackingTitle target)throws Exception {
+        boolean movie=target.getKind()==TrackingKind.MOVIE;
+        String type=movie?"movie":"show";
+        TrackingKind kindOfMedia=movie?TrackingKind.MOVIE:TrackingKind.SHOW;
         String id=target.getIds().get("trakt");if(id!=null&&id.matches("[0-9]+"))return id;
         for(String kind:new String[]{"imdb","tmdb","tvdb"}) {
             String external=target.getIds().get(kind);if(external==null || !external.matches("(?:tt)?[0-9]+"))continue;
-            JSONArray rows=api("/search/"+kind+"/"+external+"?type=show",client,token,null).array();
+            JSONArray rows=api("/search/"+kind+"/"+external+"?type="+type,client,token,null).array();
             Set<String> matches=new LinkedHashSet<>();
             for(int i=0;i<rows.length();i++) {
-                JSONObject row=rows.optJSONObject(i);TrackingTitle found=row==null?null:title(row.optJSONObject("show"),TrackingKind.SHOW);
-                if(sameShow(target,found,true)){String match=found.getIds().get("trakt");if(match!=null&&match.matches("[0-9]+"))matches.add(match);}
+                JSONObject row=rows.optJSONObject(i);TrackingTitle found=row==null?null:title(row.optJSONObject(type),kindOfMedia);
+                if(sameMedia(target,found,true)){String match=found.getIds().get("trakt");if(match!=null&&match.matches("[0-9]+"))matches.add(match);}
             }
             if(matches.size()==1)return matches.iterator().next();
             if(matches.size()>1)return null;
@@ -284,9 +296,210 @@ final class TraktApi {
         Set<String> matches=new LinkedHashSet<>();
         for(CatalogEntry row:search(client,token,target.getTitle(),30)) {
             TrackingTitle found=row.getMedia();
-            if(sameShow(target,found,false)){String match=found.getIds().get("trakt");if(match!=null&&match.matches("[0-9]+"))matches.add(match);}
+            if(sameMedia(target,found,false)){String match=found.getIds().get("trakt");if(match!=null&&match.matches("[0-9]+"))matches.add(match);}
         }
         return matches.size()==1?matches.iterator().next():null;
+    }
+    List<CatalogEntry> related(String client,TrackingTitle target,int limit)throws Exception {
+        return relatedSections(client,target,limit).getRecommendations();
+    }
+
+    CatalogRelatedSections relatedSections(String client,TrackingTitle target,int limit)throws Exception {
+        if(limit<=0)return new CatalogRelatedSections(Collections.emptyList(),Collections.emptyList());
+        int n=Math.min(24,limit);
+        String id=mediaId(client,null,target);
+        if(id==null)return new CatalogRelatedSections(Collections.emptyList(),Collections.emptyList());
+        boolean movie=target.getKind()==TrackingKind.MOVIE;
+        List<CatalogEntry> similar=new ArrayList<>();
+        Exception similarError=null;
+        try {
+            JSONArray rows=api((movie?"/movies/":"/shows/")+id+"/related?limit="+n+"&extended=full",client,null,null).array();
+            for(int i=0;i<rows.length()&&i<100;i++) {
+                CatalogEntry item=entry(rows.optJSONObject(i),movie?TrackingKind.MOVIE:TrackingKind.SHOW,null,null);
+                if(item==null)continue;
+                String relatedId=item.getMedia().getIds().get("trakt");
+                if(relatedId==null||!relatedId.matches("[1-9][0-9]*")||id.equals(relatedId))continue;
+                similar.add(item);
+            }
+        } catch(Exception e) { similarError=e; }
+        List<CatalogEntry> items=new ArrayList<>();
+        if(franchiseLookup!=null) {
+            try {
+                TrackingTitle root=target;
+                if(WikidataFranchises.publicIds(target).isEmpty()) {
+                    TrackingTitle summary=title(api((movie?"/movies/":"/shows/")+id,client,null,null).object(),target.getKind());
+                    if(summary!=null && id.equals(summary.getIds().get("trakt")))root=summary;
+                }
+                List<TrackingTitle> relatives=franchiseLookup.find(root);
+                int requests=0;
+                for(TrackingTitle relative:relatives) {
+                    if(items.size()>=n)break;
+                    if(sameMedia(root,relative,true))continue;
+                    CatalogEntry match=null;
+                    for(CatalogEntry row:similar)if(sameMedia(relative,row.getMedia(),true)){match=row;break;}
+                    if(match==null && requests<12) {
+                        requests++;
+                        try { match=franchiseEntry(client,relative); } catch(Exception ignored) { /* One missing title must not hide the rest. */ }
+                    }
+                    if(match!=null && !sameMedia(root,match.getMedia(),true) &&
+                        !(movie==(match.getMedia().getKind()==TrackingKind.MOVIE)&&id.equals(match.getMedia().getIds().get("trakt")))) items.add(match);
+                }
+            } catch(Exception ignored) { /* Preserve generic Trakt recommendations when the public graph is unavailable. */ }
+        }
+        if(items.isEmpty() && similarError!=null)throw similarError;
+        List<CatalogEntry> franchise=unique(items,n);
+        similar.removeIf(row->franchise.stream().anyMatch(relative->sameMedia(relative.getMedia(),row.getMedia(),true)));
+        return new CatalogRelatedSections(franchise,unique(similar,n));
+    }
+
+    private CatalogEntry franchiseEntry(String client,TrackingTitle target)throws Exception {
+        boolean movie=target.getKind()==TrackingKind.MOVIE;
+        String type=movie?"movie":"show";
+        for(Map.Entry<String,String> external:WikidataFranchises.publicIds(target).entrySet()) {
+            JSONArray rows=api("/search/"+external.getKey()+"/"+external.getValue()+"?type="+type+"&extended=full",client,null,null).array();
+            List<CatalogEntry> matches=new ArrayList<>();
+            for(int i=0;i<rows.length()&&i<50;i++) {
+                JSONObject row=rows.optJSONObject(i);
+                CatalogEntry match=row==null?null:entry(row.optJSONObject(type),movie?TrackingKind.MOVIE:TrackingKind.SHOW,null,null);
+                if(match!=null && sameMedia(target,match.getMedia(),true) &&
+                    external.getValue().equals(match.getMedia().getIds().get(external.getKey())) &&
+                    match.getMedia().getIds().getOrDefault("trakt","").matches("[1-9][0-9]*"))matches.add(match);
+            }
+            matches=unique(matches,2);
+            if(matches.size()==1)return matches.get(0);
+            if(matches.size()>1)return null;
+        }
+        return null;
+    }
+
+    /** Bounded public relationship graph. No Trakt credentials or profile data leave Trakt. */
+    static final class WikidataFranchises {
+        private static final String[] RELATIONS={"P2512","P155","P156","P4969","P144"};
+        private static final int MAX_NODES=12;
+        interface Request { JSONObject get(String query)throws Exception; }
+
+        static Map<String,String> publicIds(TrackingTitle target) {
+            Map<String,String> result=new LinkedHashMap<>();
+            for(String key:new String[]{"imdb","tmdb","tvdb"}) {
+                String value=target.getIds().get(key);
+                if(value!=null && value.matches("imdb".equals(key)?"tt[0-9]{5,12}":"[1-9][0-9]{0,11}"))result.put(key,value);
+            }
+            return result;
+        }
+        static List<TrackingTitle> find(TrackingTitle target)throws Exception {return find(target,WikidataFranchises::get);}
+
+        private static JSONObject get(String query)throws Exception {
+            HttpURLConnection conn=(HttpURLConnection)new URL("https://www.wikidata.org/w/api.php?format=json&"+query).openConnection();
+            try {
+                conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(5000);conn.setReadTimeout(7000);
+                conn.setRequestProperty("Accept","application/json");
+                conn.setRequestProperty("User-Agent","CloudStream-Next/1.0 (https://github.com/robin994/cloudstream-next)");
+                if(conn.getResponseCode()!=200)throw new IllegalStateException("Wikidata unavailable");
+                ByteArrayOutputStream data=new ByteArrayOutputStream();
+                try(InputStream in=conn.getInputStream()) {
+                    byte[] buf=new byte[8192];int count;
+                    while((count=in.read(buf))!=-1) {
+                        if(data.size()+count>4_000_000)throw new IllegalStateException("Wikidata response too large");
+                        data.write(buf,0,count);
+                    }
+                }
+                return new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8));
+            } finally {conn.disconnect();}
+        }
+        private static List<String> claims(JSONObject entity,String property) {
+            List<String> values=new ArrayList<>();
+            JSONObject claims=entity==null?null:entity.optJSONObject("claims");
+            JSONArray rows=claims==null?null:claims.optJSONArray(property);
+            if(rows==null)return values;
+            for(int i=0;i<rows.length()&&i<80;i++) {
+                JSONObject row=rows.optJSONObject(i);
+                if(row==null||"deprecated".equals(row.optString("rank")))continue;
+                JSONObject snak=row.optJSONObject("mainsnak");
+                JSONObject value=snak==null?null:snak.optJSONObject("datavalue");
+                Object raw=value==null?null:value.opt("value");
+                String item=raw instanceof JSONObject?text((JSONObject)raw,"id"):raw instanceof String?(String)raw:null;
+                if(item!=null&&!values.contains(item))values.add(item);
+            }
+            return values;
+        }
+        private static String single(JSONObject entity,String property,String regex) {
+            List<String> valid=new ArrayList<>();
+            for(String value:claims(entity,property))if(value.matches(regex))valid.add(value);
+            return valid.size()==1?valid.get(0):null;
+        }
+        private static TrackingTitle media(JSONObject entity) {
+            if(entity==null)return null;
+            String imdb=single(entity,"P345","tt[0-9]{5,12}");
+            String movieId=single(entity,"P4947","[1-9][0-9]{0,11}");
+            String showId=single(entity,"P4983","[1-9][0-9]{0,11}");
+            String tvdb=single(entity,"P4835","[1-9][0-9]{0,11}");
+            List<String> types=claims(entity,"P31");
+            boolean movie=movieId!=null||types.contains("Q11424");
+            boolean show=showId!=null||tvdb!=null||types.contains("Q5398426")||types.contains("Q1259759");
+            if(movie==show)return null;
+            Map<String,String> ids=new LinkedHashMap<>();
+            if(imdb!=null)ids.put("imdb",imdb);
+            if(movieId!=null||showId!=null)ids.put("tmdb",movie?movieId:showId);
+            if(show&&tvdb!=null)ids.put("tvdb",tvdb);
+            if(ids.isEmpty())return null;
+            JSONObject labels=entity.optJSONObject("labels");
+            String name=labels==null?null:text(labels.optJSONObject("en"),"value");
+            if(name==null)return null;
+            return new TrackingTitle(name,movie?TrackingKind.MOVIE:TrackingKind.SHOW,null,ids,null);
+        }
+        private static JSONObject entities(Request request,Set<String> ids)throws Exception {
+            if(ids.isEmpty())return new JSONObject();
+            JSONObject response=request.get("action=wbgetentities&props=claims%7Clabels&languages=en&ids="+URLEncoder.encode(String.join("|",ids),"UTF-8"));
+            JSONObject values=response.optJSONObject("entities");
+            return values==null?new JSONObject():values;
+        }
+        private static void links(JSONObject entity,Set<String> into,Set<String> excluded) {
+            for(String property:RELATIONS)for(String id:claims(entity,property)) {
+                if(into.size()>=MAX_NODES)return;
+                if(id.matches("Q[1-9][0-9]{0,11}")&&!excluded.contains(id))into.add(id);
+            }
+        }
+        static List<TrackingTitle> find(TrackingTitle target,Request request)throws Exception {
+            Map<String,String> ids=publicIds(target);
+            if(ids.isEmpty())return new ArrayList<>();
+            Map.Entry<String,String> first=ids.entrySet().iterator().next();
+            String property="imdb".equals(first.getKey())?"P345":"tvdb".equals(first.getKey())?"P4835":target.getKind()==TrackingKind.MOVIE?"P4947":"P4983";
+            JSONObject result=request.get("action=query&list=search&srlimit=5&srsearch="+URLEncoder.encode("haswbstatement:"+property+"="+first.getValue(),"UTF-8"));
+            JSONObject query=result.optJSONObject("query");
+            JSONArray hits=query==null?null:query.optJSONArray("search");
+            Set<String> roots=new LinkedHashSet<>();
+            if(hits!=null)for(int i=0;i<hits.length()&&i<5;i++) {
+                String id=text(hits.optJSONObject(i),"title");
+                if(id!=null&&id.matches("Q[1-9][0-9]{0,11}"))roots.add(id);
+            }
+            JSONObject candidates=entities(request,roots);
+            String root=null;
+            for(String id:roots) {
+                TrackingTitle found=media(candidates.optJSONObject(id));
+                if(found!=null&&sameMedia(target,found,true)&&first.getValue().equals(found.getIds().get(first.getKey()))) {
+                    if(root!=null)return new ArrayList<>();
+                    root=id;
+                }
+            }
+            if(root==null)return new ArrayList<>();
+            Set<String> visited=new HashSet<>();visited.add(root);
+            Set<String> direct=new LinkedHashSet<>();links(candidates.optJSONObject(root),direct,visited);visited.addAll(direct);
+            JSONObject neighbours=entities(request,direct);
+            List<TrackingTitle> ordered=new ArrayList<>();
+            Set<String> second=new LinkedHashSet<>();
+            for(String id:direct) {
+                JSONObject entity=neighbours.optJSONObject(id);
+                TrackingTitle relative=media(entity);
+                // Do not traverse novels, characters or other non-catalog nodes.
+                if(relative!=null){ordered.add(relative);links(entity,second,visited);}
+            }
+            JSONObject siblings=entities(request,second);
+            for(String id:second) {
+                TrackingTitle relative=media(siblings.optJSONObject(id));
+                if(relative!=null)ordered.add(relative);
+            }
+            return ordered;
+        }
     }
     static List<CatalogEpisodeMetadata> readEpisodeMetadata(JSONArray rows,int season,String language) {
         List<CatalogEpisodeMetadata> result=new ArrayList<>();

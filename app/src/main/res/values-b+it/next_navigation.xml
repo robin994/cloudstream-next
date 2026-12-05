@@ -100,6 +100,8 @@
     <string name="next_catalog_my_list">La mia lista</string>
     <string name="next_catalog_continue">Continua a guardare</string>
     <string name="next_catalog_recommended">Consigliati</string>
+    <string name="next_catalog_related">Potrebbe interessarti</string>
+    <string name="next_catalog_franchise">Altro da %1$s</string>
     <string name="next_catalog_upcoming">Prossime uscite</string>
     <string name="next_catalog_popular">Popolari</string>
     <string name="next_catalog_trending">Di tendenza</string>

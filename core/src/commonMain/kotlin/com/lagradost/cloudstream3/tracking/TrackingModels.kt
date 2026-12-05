@@ -30,6 +30,12 @@ data class CatalogEntry(
     val releaseLabel: String?,
 )
 
+/** Explicit work relationships and general similarity are distinct metadata. */
+data class CatalogRelatedSections(
+    val franchise: List<CatalogEntry>,
+    val recommendations: List<CatalogEntry>,
+)
+
 data class CatalogEpisode(val season: Int, val episode: Int, val title: String?)
 
 /** Optional episode artwork and descriptive data; old CatalogEpisode ABI is unchanged. */
