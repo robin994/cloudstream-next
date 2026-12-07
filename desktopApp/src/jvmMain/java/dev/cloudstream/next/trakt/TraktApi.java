@@ -1,6 +1,7 @@
 package dev.cloudstream.next.trakt;
 
 import com.lagradost.cloudstream3.tracking.CatalogEntry;
+import com.lagradost.cloudstream3.tracking.CatalogTranslation;
 import com.lagradost.cloudstream3.tracking.CatalogRelatedSections;
 import com.lagradost.cloudstream3.tracking.CatalogInfo;
 import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
@@ -207,9 +208,10 @@ final class TraktApi {
         aliases.add(target.getTitle()); aliases.add(item.getMedia().getTitle());
         String original=text(media,"original_title"); if(original!=null)aliases.add(original);
         String translated=null, description=null, tagline=text(media,"tagline");
-        if(language!=null && language.matches("[a-z]{2}") && !"en".equals(language)) {
+        String lang=languageCode(language);
+        if(!"en".equals(lang)) {
             try {
-                JSONArray translations=api(path+"/translations/"+language,client,token,null).array();
+                JSONArray translations=api(path+"/translations/"+lang,client,token,null).array();
                 translated=localizedField(translations,language,"title");
                 description=localizedField(translations,language,"overview");
                 tagline=localizedField(translations,language,"tagline");
@@ -220,6 +222,14 @@ final class TraktApi {
         if(raw!=null)for(int i=0;i<raw.length();i++) {String genre=raw.optString(i,"");if(!genre.isEmpty())genres.add(genre);}
         int runtime=media.optInt("runtime",0); double rating=media.optDouble("rating",0);
         return new CatalogInfo(item,aliases,translated,description,genres,runtime>0?runtime:null,text(media,"certification"),rating>0&&rating<=10?rating:null,image(media,"clearlogo"),tagline);
+    }
+    CatalogTranslation translation(String client,String token,TrackingTitle target,String language)throws Exception {
+        String id=mediaId(client,token,target);
+        if(id==null||!id.matches("[0-9]+"))return null;
+        String lang=languageCode(language);
+        String path=(target.getKind()==TrackingKind.MOVIE?"/movies/":"/shows/")+id+"/translations/"+lang;
+        JSONArray rows=api(path,client,token,null).array();
+        return new CatalogTranslation(localizedField(rows,language,"title"),localizedField(rows,language,"overview"));
     }
     private static TrailerData trailerReference(String url) {
         if(url==null||!url.startsWith("https://"))return null;
@@ -504,15 +514,23 @@ final class TraktApi {
             return ordered;
         }
     }
+    static String languageCode(String language) {
+        String code=Locale.forLanguageTag(language==null?"en":language.replace('_','-')).getLanguage();
+        return code.matches("[a-z]{2}")?code:"en";
+    }
     static String localizedField(JSONArray translations,String language,String field) {
         if(translations==null)return null;
+        String lang=languageCode(language);
+        String country=Locale.forLanguageTag(language==null?"en":language.replace('_','-')).getCountry();
         String fallback=null;
+        int best=-1;
         for(int j=0;j<translations.length();j++) {
             JSONObject row=translations.optJSONObject(j);
-            if(row==null||!language.equalsIgnoreCase(row.optString("language")))continue;
+            if(row==null||!lang.equalsIgnoreCase(row.optString("language")))continue;
             String value=text(row,field);if(value==null)continue;
-            if(language.equalsIgnoreCase(row.optString("country")))return value;
-            if(fallback==null)fallback=value;
+            String region=row.optString("country","");
+            int score=!country.isEmpty()&&country.equalsIgnoreCase(region)?3:lang.equalsIgnoreCase(region)?2:region.isEmpty()?1:0;
+            if(score>best){best=score;fallback=value;}
         }
         return fallback;
     }
@@ -525,8 +543,8 @@ final class TraktApi {
         for(int i=0;i<rows.length()&&result.size()<3000;i++) {
             JSONObject row=rows.optJSONObject(i);if(row==null || row.optInt("season",-1)!=season)continue;
             int number=row.optInt("number",0);if(number<1||!seen.add(number))continue;
-            String name=localizedOnly&&!"en".equals(language)?null:text(row,"title");
-            String overview=localizedOnly&&!"en".equals(language)?null:text(row,"overview");
+            String name=localizedOnly&&!"en".equals(languageCode(language))?null:text(row,"title");
+            String overview=localizedOnly&&!"en".equals(languageCode(language))?null:text(row,"overview");
             JSONArray translations=row.optJSONArray("translations");
             String translated=localizedField(translations,language,"title"),description=localizedField(translations,language,"overview");
             if(translated!=null)name=translated;if(description!=null)overview=description;
@@ -540,9 +558,9 @@ final class TraktApi {
     }
     List<CatalogEpisodeMetadata> episodeMetadata(String client,String token,TrackingTitle target,int season,String language,boolean localizedOnly)throws Exception {
         String id=showId(client,token,target);if(id==null||season<0)return new ArrayList<>();
-        String lang=language!=null&&language.matches("[a-z]{2}")?language:"en";
+        String lang=languageCode(language);
         String path="/shows/"+id+"/seasons/"+season+"?extended=full&translations="+lang;
-        return readEpisodeMetadata(api(path,client,token,null).array(),season,lang,localizedOnly);
+        return readEpisodeMetadata(api(path,client,token,null).array(),season,language,localizedOnly);
     }
     List<CatalogEpisode> episodes(String client,String token,TrackingTitle title)throws Exception {
         String id=showId(client,token,title);

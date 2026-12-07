@@ -142,6 +142,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
 
     override fun onDestroyView() {
         typingJob?.cancel(); typingJob = null
+        resultsRenderJob?.cancel(); resultsRenderJob = null
         hideKeyboard()
         bottomSheetDialog?.ownHide()
         activity?.detachBackPressedCallback("SearchFragment")
@@ -168,6 +169,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
     }
     private var submittedQuery: String? = null
     private var typingJob: Job? = null
+    private var resultsRenderJob: Job? = null
     private var restoringQuery = false
 
     /** Only the original CloudStream filter controls the search scope. */
@@ -188,6 +190,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 return
             }
             searchViewModel.clearSuggestions()
+            resultsRenderJob?.cancel()
             (binding?.searchMasterRecycler?.adapter as? SearchGridAdapter)?.let { it.clearLoading(); it.submitList(emptyList()) }
             binding?.searchMasterRecycler?.scrollToPosition(0)
             searchViewModel.searchAndCancel(text, providersActive = candidates,
@@ -447,6 +450,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 val showHistory = text.isBlank()
                 if (!restoringQuery) {
                     if (text != submittedQuery) {
+                        resultsRenderJob?.cancel()
                         submittedQuery = null
                         searchViewModel.clearSearch()
                     }
@@ -522,25 +526,33 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
         }
 
         fun renderResults() {
+            resultsRenderJob?.cancel()
+            val ctx = context ?: return
+            val profile = currentAccount
             val query = submittedQuery
-            val list = searchViewModel.resultsFor(query)
-            val filters = searchFilters()
-            val catalog = searchViewModel.catalogSearch.value?.takeIf { it.query == query && context?.let { ctx -> filters.includeCatalog(eligibleProviders(ctx)) } == true }
-                ?.let { state -> state.copy(items = state.items.filter { filters.acceptsCatalog(it.media.kind) }) }
-            val report = searchViewModel.sourceSearch.value?.takeIf { it.query == query }
-            val sourceLoading = searchViewModel.searchResponse.value is Resource.Loading
-            val loading = query != null && (sourceLoading || catalog?.loading == true || (report?.let { it.finished < it.total } == true))
-            val pinned = DataStoreHelper.pinnedProviders.reversedArray()
-            val providers = list.entries.sortedWith(compareBy({ entry -> pinned.indexOf(entry.key).let { if (it < 0) Int.MAX_VALUE else it } }, { it.key }))
-            val filtered = providers.map { (name, data) ->
-                Triple(name, context?.filterSearchResultByFilmQuality(data.list) ?: data.list, data.hasNext)
-            }
-            val rows = if (query == null) emptyList() else buildList<SearchGridRow> {
+            resultsRenderJob = viewLifecycleOwner.lifecycleScope.launch {
+                // Several LiveData signals are emitted for each provider response. Coalesce them.
+                delay(24)
+                val rawCatalog = searchViewModel.catalogSearch.value?.takeIf { it.query == query }
+                val report = searchViewModel.sourceSearch.value?.takeIf { it.query == query }
+                val sourceLoading = searchViewModel.searchResponse.value is Resource.Loading
+                val catalogHeader = rawCatalog?.let { ctx.getString(R.string.next_search_catalog_header, it.provider.orEmpty()) }.orEmpty()
+                val sourceHeader = ctx.getString(R.string.next_search_source_results)
+                val (catalog, filtered) = withContext(Dispatchers.IO) {
+                    val filters = SearchFilters.load(profile)
+                    val catalog = rawCatalog?.takeIf { filters.includeCatalog(eligibleProviders(ctx)) }
+                        ?.let { state -> state.copy(items = state.items.filter { filters.acceptsCatalog(it.media.kind) }) }
+                    val pinned = DataStoreHelper.pinnedProviders.reversedArray().withIndex().associate { it.value to it.index }
+                    val providers = searchViewModel.resultsFor(query).entries.sortedWith(compareBy({ pinned[it.key] ?: Int.MAX_VALUE }, { it.key }))
+                    catalog to providers.map { (name, data) -> Triple(name, ctx.filterSearchResultByFilmQuality(data.list), data.hasNext) }
+                }
+                val loading = query != null && (sourceLoading || catalog?.loading == true || (report?.let { it.finished < it.total } == true))
+                val rows = withContext(Dispatchers.Default) { if (query == null) emptyList() else buildList<SearchGridRow> {
                 if (!catalog?.items.isNullOrEmpty()) {
-                    add(SearchGridRow.Header(getString(R.string.next_search_catalog_header, catalog?.provider.orEmpty())))
+                    add(SearchGridRow.Header(catalogHeader))
                     catalog?.items.orEmpty().forEach { add(SearchGridRow.CatalogTitle(it, catalog?.provider.orEmpty())) }
                 }
-                if (filtered.any { it.second.isNotEmpty() || it.third } && !catalog?.items.isNullOrEmpty()) add(SearchGridRow.Header(getString(R.string.next_search_source_results)))
+                if (filtered.any { it.second.isNotEmpty() || it.third } && !catalog?.items.isNullOrEmpty()) add(SearchGridRow.Header(sourceHeader))
                 if (groupDuplicates) {
                     if (filtered.size == 1 && filtered.first().second.isNotEmpty() && catalog?.items.isNullOrEmpty()) add(SearchGridRow.Header(filtered.first().first))
                     val items = buildList<SearchResponse> {
@@ -555,8 +567,9 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     SearchGroups.build(titles, merge = false).forEach { add(SearchGridRow.Title(it)) }
                     if (more) add(SearchGridRow.More(provider))
                 }
-            }
-            masterAdapter.submitList(rows) { updateResultsFocus() }
+                } }
+                if (submittedQuery != query || currentAccount != profile) return@launch
+            masterAdapter.submitList(rows) { if (submittedQuery == query && currentAccount == profile) updateResultsFocus() }
             searchExitIcon?.alpha = if (loading && !isTv) 0f else 1f
             binding.searchLoadingBar.alpha = if (loading && !isTv) 1f else 0f
             val pendingText = binding.mainSearch.query.toString().trim().length >= 2 && query == null
@@ -569,6 +582,7 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                     report?.total == 0 && catalog?.provider == null -> R.string.next_search_no_source
                     else -> R.string.next_search_empty
                 })
+            }
             }
         }
         observe(searchViewModel.currentSearch) { renderResults() }

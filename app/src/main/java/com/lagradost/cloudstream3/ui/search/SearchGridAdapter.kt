@@ -16,6 +16,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.TrackingKind
+import com.lagradost.cloudstream3.ui.catalog.CatalogTextBinding
+import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
 import com.lagradost.cloudstream3.ui.BaseAdapter
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
@@ -64,7 +66,18 @@ class SearchGridAdapter(
         is SearchGridRow.Header -> 1
         is SearchGridRow.More -> 2
     }
-    private class Poster(view: LinearLayout, val image: ImageView, val label: TextView) : RecyclerView.ViewHolder(view)
+    private data class Artwork(val url: String?, val headers: Map<String, String>?)
+    private class Poster(view: LinearLayout, val image: ImageView, val label: TextView) : RecyclerView.ViewHolder(view) {
+        val localization = CatalogTextBinding(view)
+        private var artwork: Artwork? = null
+        fun needsArtwork(url: String?, headers: Map<String, String>? = null): Boolean {
+            val next = Artwork(url, headers?.toMap())
+            if (artwork == next) return false
+            artwork = next
+            return true
+        }
+        fun clearArtwork() { artwork = null; BaseAdapter.clearImage(image) }
+    }
     private class Label(val text: TextView) : RecyclerView.ViewHolder(text)
     override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
         val context = parent.context
@@ -111,8 +124,11 @@ class SearchGridAdapter(
         when (val row = getItem(position)) {
             is SearchGridRow.Title -> {
                 holder as Poster
+                holder.localization.clear()
                 size(holder)
-                SearchResultBuilder.bind({ event -> open(row.group, event) }, row.group.primary, position, holder.itemView)
+                val primary = row.group.primary
+                SearchResultBuilder.bind({ event -> open(row.group, event) }, primary, position, holder.itemView,
+                    loadArtwork = holder.needsArtwork(primary.posterUrl, primary.posterHeaders))
                 val count = row.group.items.size
                 val label = if (count > 1) holder.itemView.resources.getQuantityString(R.plurals.next_search_source_count, count, count) else row.group.primary.apiName
                 holder.label.text = label
@@ -126,13 +142,21 @@ class SearchGridAdapter(
                 val type = context.getString(when (entry.media.kind) {
                     TrackingKind.MOVIE -> R.string.movies; TrackingKind.SHOW -> R.string.tv_series; TrackingKind.ANIME -> R.string.anime
                 })
-                holder.image.loadImage(entry.media.posterUrl)
+                if (holder.needsArtwork(entry.media.posterUrl)) {
+                    BaseAdapter.clearImage(holder.image)
+                    holder.image.loadImage(entry.media.posterUrl)
+                }
                 holder.itemView.findViewById<TextView>(R.id.imageText).apply { text = entry.media.title; isVisible = true }
                 listOf(R.id.text_quality, R.id.text_is_dub, R.id.text_is_sub, R.id.text_rating, R.id.text_flag, R.id.episode_text, R.id.watchProgress).forEach { id ->
                     holder.itemView.findViewById<View>(id)?.isVisible = false
                 }
                 holder.label.text = listOfNotNull(entry.media.year?.toString(), type).joinToString(" · ")
                 holder.itemView.contentDescription = "${entry.media.title} · ${holder.label.text}"
+                holder.localization.bind(DataStoreHelper.currentAccount, entry.media) { translation ->
+                    val title = translation.title ?: entry.media.title
+                    holder.itemView.findViewById<TextView>(R.id.imageText).text = title
+                    holder.itemView.contentDescription = "$title · ${holder.label.text}"
+                }
                 holder.itemView.setOnClickListener { openCatalog(entry) }
                 holder.itemView.setOnLongClickListener(null)
             }
@@ -145,7 +169,7 @@ class SearchGridAdapter(
         }
     }
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
-        if (holder is Poster) BaseAdapter.clearImage(holder.image)
+        if (holder is Poster) { holder.localization.clear(); holder.clearArtwork() }
         super.onViewRecycled(holder)
     }
 }

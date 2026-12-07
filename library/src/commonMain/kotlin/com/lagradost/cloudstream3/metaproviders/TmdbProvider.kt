@@ -36,6 +36,11 @@ import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * episode and season starting from 1
@@ -252,6 +257,37 @@ open class TmdbProvider : MainAPI() {
             url = "$tmdbApiUrl$path",
             params = params,
         ).text
+    }
+
+    /** Metadata-only access using the existing TMDB integration. Explicit translation rows do not
+     * mistake the API's default-language fallback for a translation. */
+    suspend fun localizedMediaText(id: Int, movie: Boolean, languageTag: String): Pair<String?, String?> {
+        require(id > 0)
+        val language = languageTag.substringBefore('-').lowercase()
+        val country = languageTag.split('-').drop(1).firstOrNull { it.length == 2 }
+        val root = Json.parseToJsonElement(getApi("/${if (movie) "movie" else "tv"}/$id/translations")) as? JsonObject
+        fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+        val candidates = (root?.get("translations") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .filter { it.string("iso_639_1").equals(language, true) }
+            .sortedByDescending { row -> when { country != null && country.equals(row.string("iso_3166_1"), true) -> 2; language.equals(row.string("iso_3166_1"), true) -> 1; else -> 0 } }
+            .mapNotNull { it["data"] as? JsonObject }
+        return candidates.firstNotNullOfOrNull { it.string(if (movie) "title" else "name") } to candidates.firstNotNullOfOrNull { it.string("overview") }
+    }
+
+    /** Only return fields known to be in the requested language. Keep episode IDs and dates for
+     * matching across different season orders; never use the response as a playback source. */
+    suspend fun localizedSeason(id: Int, season: Int, languageTag: String): List<TmdbEpisode> {
+        require(id > 0 && season >= 0)
+        val language = languageTag.takeIf { it.matches(Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")) } ?: "en-US"
+        suspend fun load(tag: String) = parseJson<TmdbSeasonDetail>(getApi("/tv/$id/season/$season", mapOf("language" to tag))).episodes.orEmpty()
+        val localized = load(language)
+        if (language.substringBefore('-').equals("en", true)) return localized
+        val english = load("en-US").mapNotNull { row -> row.id?.let { it to row } }.toMap()
+        return localized.mapNotNull { row ->
+            val original = english[row.id] ?: return@mapNotNull null
+            row.copy(name = row.name?.takeIf { it.isNotBlank() && it != original.name },
+                overview = row.overview?.takeIf { it.isNotBlank() && it != original.overview })
+        }
     }
 
     private fun TmdbSearchResult.toSearchResponse() = if (isTv) {

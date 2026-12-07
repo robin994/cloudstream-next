@@ -29,6 +29,8 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
@@ -87,14 +89,15 @@ class CatalogPage(
     private val hero = FrameLayout(context)
     private val heroImage = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val heroTitle = label(if (tv) 35f else 25f, Color.WHITE, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+    private val heroLocalization = CatalogTextBinding(heroTitle)
     private val heroDescription = label(15f, Color.WHITE).apply { maxLines = if (tv) 3 else 2; ellipsize = TextUtils.TruncateAt.END }
     private val heroOpen = button(R.string.next_catalog_details) { heroItems.getOrNull(heroIndex)?.let(open) }
     private val heroSave = button(R.string.next_catalog_save) { heroItems.getOrNull(heroIndex)?.let {
-        val profile = DataStoreHelper.currentAccount
-        if (it.releaseAtMs?.let { date -> date > System.currentTimeMillis() } == true) ReleaseReminder.toggle(context, profile, it)
-        else CatalogStore.toggle(profile, it.media)
-        changed(); renderHero()
+        performCatalogAction(state.profile, it)
     } }
+    private var actionJob: Job? = null
+    private var optionsJob: Job? = null
+    private var heroActionOverride: Pair<CatalogEntry, CatalogActionState>? = null
     private var heroItems: List<CatalogEntry> = emptyList()
     private var heroIndex = 0
     private var heroImageUrl: String? = null
@@ -103,6 +106,9 @@ class CatalogPage(
     private val heroPrev = buttonText("‹") { cycle(-1) }.apply { contentDescription = context.getString(R.string.next_catalog_prev) }
     private val heroNext = buttonText("›") { cycle(1) }.apply { contentDescription = context.getString(R.string.next_catalog_next) }
     private val rows = linkedMapOf<String, Shelf>()
+    private val posterPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 12) }
+    private data class SectionCards(val entries: List<CatalogEntry>, val filter: TrackingKind?, val cards: List<CatalogCard>)
+    private val sectionCards = mutableMapOf<CatalogSection, SectionCards>()
     private var heroProfile = ""
     private var lastHeroInteraction = 0L
     private val heroTimer = object : Runnable {
@@ -122,6 +128,8 @@ class CatalogPage(
     }
     override fun onDetachedFromWindow() {
         removeCallbacks(heroTimer)
+        optionsJob?.cancel()
+        optionsJob = null
         super.onDetachedFromWindow()
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -244,6 +252,7 @@ class CatalogPage(
         heroTitle.isVisible = item != null
         heroDescription.isVisible = !item?.overview.isNullOrBlank()
         if (item == null) {
+            heroLocalization.clear()
             if (heroImageUrl != null) {
                 heroImageUrl = null
                 heroImage.loadImage(null as String?)
@@ -258,16 +267,21 @@ class CatalogPage(
             heroImage.loadImage(url)
             if (url == null) heroImage.setImageDrawable(null)
         }
-        heroTitle.text = item.media.title
-        heroDescription.text = item.overview
-        val profile = DataStoreHelper.currentAccount
-        heroSave.setText(if (item.releaseAtMs?.let { it > System.currentTimeMillis() } == true) {
-            if (ReleaseReminder.isSet(profile, item)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder
-        } else if (CatalogStore.contains(profile, item.media)) R.string.next_catalog_remove else R.string.next_catalog_save)
+        if (heroTitle.text.toString() != item.media.title) heroTitle.text = item.media.title
+        if (heroDescription.text.toString() != item.overview.orEmpty()) heroDescription.text = item.overview
+        heroLocalization.bind(state.profile, item.media) { translation ->
+            heroTitle.text = translation.title ?: item.media.title
+            heroDescription.text = translation.overview ?: item.overview
+            heroDescription.isVisible = !heroDescription.text.isNullOrBlank()
+        }
+        val action = heroActionOverride?.takeIf { it.first == item }?.second ?: state.heroActions[item] ?: CatalogActionState(false, false)
+        val actionText = context.getString(action.label(item))
+        if (heroSave.text.toString() != actionText) heroSave.text = actionText
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
     }
     private inner class Shelf(title: Int, private val upcoming: Boolean, private val hideWhenEmpty: Boolean, private val grid: Boolean = false, private val resumeShelf: Boolean = false) {
         private var lastSubmitted: List<CatalogCard>? = null
+        private var lastMessage: Int? = null
         val heading = label(21f, fg, true).apply { setText(title); setPadding(0, dp(18), 0, dp(8)) }
         val empty = label(14f, sub).apply { setPadding(0, dp(6), 0, dp(12)) }
         val adapter = CardAdapter(upcoming, grid, resumeShelf)
@@ -287,6 +301,8 @@ class CatalogPage(
             clipChildren = false
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             itemAnimator = null
+            setHasFixedSize(!grid)
+            if (!grid && !resumeShelf) setRecycledViewPool(posterPool)
         }
         init {
             if (hideWhenEmpty) { heading.isVisible = false; empty.isVisible = false; recycler.isVisible = false }
@@ -294,12 +310,13 @@ class CatalogPage(
             body.addView(recycler, LinearLayout.LayoutParams(-1, if (grid) -2 else dp(if (resumeShelf) { if (tv) 205 else 187 } else if (tv) 220 else 210)))
         }
         fun bind(items: List<CatalogCard>, message: Int) {
+            if (lastSubmitted == items && lastMessage == message) return
             val populated = items.isNotEmpty()
             val recoverFocus = tv && hideWhenEmpty && !populated && recycler.hasFocus()
             heading.isVisible = !grid && (populated || !hideWhenEmpty)
             recycler.isVisible = populated
             empty.isVisible = !populated && !hideWhenEmpty
-            empty.setText(message)
+            if (lastMessage != message) { lastMessage = message; empty.setText(message) }
             if (lastSubmitted != items) {
                 lastSubmitted = items
                 adapter.submitList(items)
@@ -320,10 +337,19 @@ class CatalogPage(
         else -> R.string.next_catalog_no_titles
     }
     fun render(newState: CatalogState) {
+        if (state !== newState) heroActionOverride = null
+        if (state.profile != newState.profile) sectionCards.clear()
         state = newState
-        sourceLabel.text = state.providerName?.let { context.getString(R.string.next_catalog_data_from, it) } ?: context.getString(R.string.next_catalog_local_only)
+        val source = state.providerName?.let { context.getString(R.string.next_catalog_data_from, it) } ?: context.getString(R.string.next_catalog_local_only)
+        if (sourceLabel.text.toString() != source) sourceLabel.text = source
         filterButtons.forEach { (kind, view) -> view.isSelected = kindFilter == kind; view.alpha = if (kindFilter == kind) 1f else .7f }
-        fun entries(section: CatalogSection) = state.sections[section].orEmpty().filter { kindFilter == null || it.media.kind == kindFilter }.map { CatalogCard(it) }
+        fun entries(section: CatalogSection): List<CatalogCard> {
+            val items = state.sections[section].orEmpty()
+            sectionCards[section]?.takeIf { it.entries === items && it.filter == kindFilter }?.let { return it.cards }
+            val cards = items.asSequence().filter { kindFilter == null || it.media.kind == kindFilter }.map { CatalogCard(it) }.toList()
+            sectionCards[section] = SectionCards(items, kindFilter, cards)
+            return cards
+        }
         val personal = if (discover) null else state.projection ?: PersonalLibrary(state)
         if (libraryMode) {
             requireNotNull(personal)
@@ -362,24 +388,51 @@ class CatalogPage(
         rows["popular"]?.bind(entries(CatalogSection.POPULAR), messageFor(CatalogSection.POPULAR))
         rows["anticipated"]?.bind(entries(CatalogSection.ANTICIPATED), messageFor(CatalogSection.ANTICIPATED))
     }
+    private fun performCatalogAction(profile: String, entry: CatalogEntry) {
+        if (profile != DataStoreHelper.currentAccount || actionJob?.isActive == true) return
+        val owner = findViewTreeLifecycleOwner() ?: return
+        val app = context.applicationContext
+        actionJob = owner.lifecycleScope.launch {
+            val (action, notice) = try {
+                withContext(Dispatchers.IO) {
+                    if (DataStoreHelper.currentAccount != profile) return@withContext null to null
+                    val notice = if (entry.releaseAtMs?.let { it > System.currentTimeMillis() } == true) {
+                        when (ReleaseReminder.toggle(app, profile, entry)) {
+                            true -> R.string.next_catalog_reminder_set
+                            false -> R.string.next_catalog_reminder_cancelled
+                            null -> R.string.next_catalog_reminder_unavailable
+                        }
+                    } else { CatalogStore.toggle(profile, entry.media); null }
+                    CatalogActionState.read(profile, listOf(entry))[entry] to notice
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null to R.string.next_tracking_error }
+            if (DataStoreHelper.currentAccount != profile || !isAttachedToWindow) return@launch
+            if (action != null && state.profile == profile) {
+                heroActionOverride = entry to action
+                if (heroItems.getOrNull(heroIndex) == entry) renderHero()
+            }
+            notice?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+            changed()
+        }
+    }
     private fun options(entry: CatalogEntry, upcoming: Boolean) {
         val profile = DataStoreHelper.currentAccount
-        val saved = CatalogStore.contains(profile, entry.media)
-        val canRemind = entry.releaseAtMs?.let { it > System.currentTimeMillis() } == true
-        val action = if (canRemind) {
-            if (ReleaseReminder.isSet(profile, entry)) R.string.next_catalog_cancel_reminder else R.string.next_catalog_reminder
-        } else if (saved) R.string.next_catalog_remove else R.string.next_catalog_save
-        val actions = arrayOf(context.getString(R.string.next_catalog_details), context.getString(action))
-        AlertDialog.Builder(context).setTitle(entry.media.title + (entry.releaseLabel?.let { " · $it" } ?: ""))
-            .setItems(actions) { _, which ->
-                if (DataStoreHelper.currentAccount != profile) return@setItems
-                if (which == 0) open(entry)
-                else if (canRemind) {
-                    val result = ReleaseReminder.toggle(context, profile, entry)
-                    Toast.makeText(context, when (result) { true -> R.string.next_catalog_reminder_set; false -> R.string.next_catalog_reminder_cancelled; null -> R.string.next_catalog_reminder_unavailable }, Toast.LENGTH_LONG).show()
-                    changed()
-                } else { CatalogStore.toggle(profile, entry.media); changed() }
-            }.setNegativeButton(android.R.string.cancel, null).show()
+        val owner = findViewTreeLifecycleOwner() ?: return
+        optionsJob?.cancel()
+        optionsJob = owner.lifecycleScope.launch {
+            val action = try {
+                withContext(Dispatchers.IO) { CatalogActionState.read(profile, listOf(entry))[entry] }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null } ?: return@launch
+            if (DataStoreHelper.currentAccount != profile || !isAttachedToWindow || !isShown) return@launch
+            val actions = arrayOf(context.getString(R.string.next_catalog_details), context.getString(action.label(entry)))
+            AlertDialog.Builder(context).setTitle(entry.media.title + (entry.releaseLabel?.let { " · $it" } ?: ""))
+                .setItems(actions) { _, which ->
+                    if (DataStoreHelper.currentAccount != profile) return@setItems
+                    if (which == 0) open(entry) else performCatalogAction(profile, entry)
+                }.setNegativeButton(android.R.string.cancel, null).show()
+        }
     }
     private fun resumeOptions(anchor: View, card: DataStoreHelper.ResumeWatchingResult) {
         val profile = DataStoreHelper.currentAccount
@@ -510,6 +563,11 @@ class CatalogPage(
                 else -> context.getString(R.string.next_resume_unknown)
             }
             holder.itemView.contentDescription = listOf(card.title,holder.info.text.toString(),holder.remaining.text.toString().takeIf { holder.remaining.isVisible }).filterNotNull().joinToString(" · ")
+            holder.localization.bind(state.profile, card.entry?.media ?: card.cloud?.media) { translation ->
+                val title = translation.title ?: card.title
+                holder.title.text = title
+                holder.itemView.contentDescription = listOf(title, holder.info.text.toString(), holder.remaining.text.toString().takeIf { holder.remaining.isVisible }).filterNotNull().joinToString(" · ")
+            }
             holder.itemView.setOnClickListener {
                 if (cloud != null) openCloudResume(cloud) else card.local?.let { openLocal(it, card.resume) } ?: card.entry?.let(open)
             }
@@ -526,6 +584,7 @@ class CatalogPage(
             }
         }
         override fun onViewRecycled(holder: CardHolder) {
+            holder.localization.clear()
             holder.artworkEpoch++
             holder.artworkSignature = null
             holder.image.loadImage(null as String?)
@@ -536,6 +595,7 @@ class CatalogPage(
         }
     }
     private class CardHolder(root: View, val image: ImageView, val title: TextView, val info: TextView, val progress: ProgressBar, val remaining: TextView) : RecyclerView.ViewHolder(root) {
+        val localization = CatalogTextBinding(root)
         var artworkEpoch = 0L
         var artworkSignature: Triple<String,List<ResumeImage>,String?>? = null
     }

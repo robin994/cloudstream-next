@@ -29,11 +29,15 @@ import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.next.BrowseFilter
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
+import com.lagradost.cloudstream3.utils.DataStoreHelper.pinnedProviders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.currentCoroutineContext
 import java.util.concurrent.ConcurrentHashMap
 
 
@@ -45,6 +49,15 @@ data class CatalogSearchState(val query: String = "", val provider: String? = nu
 data class SourceSearchState(val query: String = "", val total: Int = 0, val finished: Int = 0, val failures: Int = 0)
 
 const val SEARCH_HISTORY_KEY = "search_history"
+
+/** Limit source fan-out, including pagination and overlapping cancelled queries. */
+internal class SourceSearchGate(maxConcurrent: Int = 4) {
+    private val permits = Semaphore(maxConcurrent)
+    suspend fun <T> run(block: suspend () -> T): T = permits.withPermit {
+        currentCoroutineContext().ensureActive()
+        block()
+    }
+}
 
 class SearchViewModel : ViewModel() {
     private val _searchResponse: MutableLiveData<Resource<ExpandableSearchList>> =
@@ -103,6 +116,7 @@ class SearchViewModel : ViewModel() {
     private fun snapshotSearches() = expandableSearches.mapValues { (_, data) -> data.copy(list = data.list.toList()) }
 
     private var onGoingSearch: Job? = null
+    private val sourceRequests = SourceSearchGate()
 
     fun reloadRepos() {
         repos = apis.withLock { apis.map { APIRepository(it) } }
@@ -242,7 +256,7 @@ class SearchViewModel : ViewModel() {
         val key = index to name
         if (!lock.add(key)) return null
         try {
-            val next = repo.search(query, page)
+            val next = sourceRequests.run { repo.search(query, page) }
             if (next !is Resource.Success) return null // retain the retryable pagination row
             synchronized(searchStateLock) {
                 if (index != currentSearchIndex) return null
@@ -300,23 +314,24 @@ class SearchViewModel : ViewModel() {
             }
 
             withContext(Dispatchers.IO) { // This interrupts UI otherwise
+                val priority = pinnedProviders.reversedArray().withIndex().associate { it.value to it.index }
                 val selected = repos.filter { a ->
                     (ignoreSettings || ((!strictProviders && providersActive.isEmpty()) || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
-                }
+                }.sortedBy { priority[it.name] ?: Int.MAX_VALUE }
                 var finished = 0
                 var failures = 0
                 synchronized(searchStateLock) {
                     if (currentSearchIndex != currentIndex) return@withContext
                     _sourceSearch.postValue(SourceSearchState(query, selected.size))
                 }
-                selected.amap { a -> // Parallel
-                    val search = if (isQuickSearch) a.quickSearch(query) else a.search(query, 1)
+                selected.amap { a ->
+                    val search = sourceRequests.run { if (isQuickSearch) a.quickSearch(query) else a.search(query, 1) }
+                    val result = (search as? Resource.Success)?.value?.let { value ->
+                        ExpandableSearchList(browseFilter.apply(value.items).filter { types.isEmpty() || it.type in types }, 1, value.hasNext)
+                    }
                     synchronized(searchStateLock) {
                         if (currentSearchIndex != currentIndex || searchProfile != currentAccount) return@amap
-                        if (search is Resource.Success) {
-                            val searchValue = search.value
-                            expandableSearches[a.name] = ExpandableSearchList(browseFilter.apply(searchValue.items).filter { types.isEmpty() || it.type in types }, 1, searchValue.hasNext)
-                        } else failures++
+                        if (result != null) expandableSearches[a.name] = result else failures++
                         finished++
                         _sourceSearch.postValue(SourceSearchState(query, selected.size, finished, failures))
                         _currentSearch.postValue(snapshotSearches())

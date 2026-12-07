@@ -30,6 +30,7 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,6 +57,25 @@ data class CatalogState(
 ) {
     // Prepared on the worker before observers render this immutable snapshot.
     internal var projection: PersonalLibrary? = null
+    internal var heroActions: Map<CatalogEntry, CatalogActionState> = emptyMap()
+}
+
+internal data class CatalogActionState(val saved: Boolean, val reminder: Boolean) {
+    fun label(entry: CatalogEntry, now: Long = System.currentTimeMillis()): Int =
+        if (entry.releaseAtMs?.let { it > now } == true) {
+            if (reminder) com.lagradost.cloudstream3.R.string.next_catalog_cancel_reminder else com.lagradost.cloudstream3.R.string.next_catalog_reminder
+        } else if (saved) com.lagradost.cloudstream3.R.string.next_catalog_remove else com.lagradost.cloudstream3.R.string.next_catalog_save
+
+    companion object {
+        fun read(profile: String, entries: List<CatalogEntry>): Map<CatalogEntry, CatalogActionState> {
+            if (entries.isEmpty()) return emptyMap()
+            val saved = CatalogStore.membership(profile, entries.map { it.media })
+            val now = System.currentTimeMillis()
+            return entries.associateWith { entry ->
+                CatalogActionState(entry.media in saved, entry.releaseAtMs?.let { it > now } == true && ReleaseReminder.isSet(profile, entry))
+            }
+        }
+    }
 }
 
 class CatalogViewModel : ViewModel() {
@@ -74,27 +94,23 @@ class CatalogViewModel : ViewModel() {
         if (entering || !available) selectPersonal(available)
     }
     private val _state = MutableLiveData(CatalogState())
-    private val _renderState = MutableLiveData(CatalogState())
+    private val _renderState = MutableLiveData(CatalogState().apply {
+        projection = PersonalLibrary(this, CatalogStore.Snapshot(emptyList(), emptyList(), emptyList()))
+    })
     val state: LiveData<CatalogState> = _renderState
-    private var projectionJob: Job? = null
+    // Blocking JSON/preferences reads are not cooperatively cancellable. Never launch a new
+    // full library projection while an earlier one is still consuming CPU and I/O.
+    private val projectionRequests = Channel<CatalogState>(Channel.CONFLATED)
 
     private fun publish(next: CatalogState) {
         _state.value = next
-        projectionJob?.cancel()
         if (_renderState.value?.profile != next.profile) {
             // Never display the preceding profile while its replacement is computed.
             val empty = CatalogState(profile = next.profile, providerName = next.providerName, connected = next.connected)
             empty.projection = PersonalLibrary(empty, CatalogStore.Snapshot(emptyList(), emptyList(), emptyList()))
             _renderState.value = empty
         }
-        projectionJob = viewModelScope.launch {
-            val projection = withContext(Dispatchers.IO) { PersonalLibrary(next) }
-            if (_state.value === next && DataStoreHelper.currentAccount == next.profile) {
-                next.projection = projection
-                _renderState.value = next
-                recoverListArtwork(next.profile,projection.mine)
-            }
-        }
+        projectionRequests.trySend(next)
     }
     private var provider: TrackingProvider? = null
     private var sessionProfile: String? = null
@@ -110,6 +126,25 @@ class CatalogViewModel : ViewModel() {
     private var historyFetchedAt = 0L
     init {
         viewModelScope.launch { PersonalLibraryChanges.revision.collect { refreshLocal() } }
+        viewModelScope.launch {
+            for (next in projectionRequests) {
+                val (projection, actions) = try {
+                    withContext(Dispatchers.IO) {
+                        PersonalLibrary(next) to CatalogActionState.read(next.profile, next.sections[CatalogSection.TRENDING].orEmpty().take(10))
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    android.util.Log.w("NextCatalog", "Library projection failed: ${e.javaClass.simpleName}")
+                    continue
+                }
+                if (_state.value === next && DataStoreHelper.currentAccount == next.profile) {
+                    next.projection = projection
+                    next.heroActions = actions
+                    _renderState.value = next
+                    recoverListArtwork(next.profile, projection.mine)
+                }
+            }
+        }
     }
     private val fresh = mutableMapOf<CatalogSection, Long>()
     private val homeSections = listOf(CatalogSection.TRENDING, CatalogSection.WATCHLIST, CatalogSection.RECOMMENDED, CatalogSection.UPCOMING, CatalogSection.POPULAR)

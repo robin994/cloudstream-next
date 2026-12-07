@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.LoadResponse.Companion.getAniListId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
 import com.lagradost.cloudstream3.TrackerType
+import com.lagradost.cloudstream3.metaproviders.TmdbProvider
 import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata
 import com.lagradost.cloudstream3.tracking.TrackingTitle
 import com.lagradost.cloudstream3.utils.FillerEpisodeCheck
@@ -12,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -48,6 +51,76 @@ internal object EpisodeTitleCatalog {
     private data class CachedAnime(val series: AnimeSeries, val expires: Long)
     private val animeCache = object : LinkedHashMap<String,CachedAnime>(8,.75f,true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,CachedAnime>?) = size > 8
+    }
+    private val tmdb = TmdbProvider()
+    private data class SeasonKey(val id: Int,val season: Int,val language: String)
+    private data class SeasonCache(val rows: List<CatalogEpisodeMetadata>,val expires: Long)
+    private val seasonCache = object : LinkedHashMap<SeasonKey,SeasonCache>(12,.75f,true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SeasonKey,SeasonCache>?) = size > 8
+    }
+    private val seasonLocks = Array(8) { Mutex() }
+
+    private suspend fun localizedSeason(media: TrackingTitle,season: Int,language: String): List<CatalogEpisodeMetadata> = withContext(Dispatchers.IO) {
+        val id = CatalogLocalization.attempt { CatalogLocalization.tmdbId(media) } ?: return@withContext emptyList()
+        val key = SeasonKey(id,season,language)
+        fun cached() = synchronized(seasonCache) { seasonCache[key]?.takeIf { it.expires > System.currentTimeMillis() }?.rows }
+        cached()?.let { return@withContext it }
+        seasonLocks[(key.hashCode() and Int.MAX_VALUE) % seasonLocks.size].withLock {
+            cached()?.let { return@withLock it }
+            val rows = CatalogLocalization.attempt { tmdb.localizedSeason(id,season,language) }.orEmpty().mapNotNull { row ->
+                val number = row.episodeNumber?.takeIf { it > 0 } ?: return@mapNotNull null
+                if (row.seasonNumber != season) return@mapNotNull null
+                CatalogEpisodeMetadata(season,number,row.name,row.overview,null,null,null,date(row.airDate))
+            }
+            synchronized(seasonCache) { seasonCache[key] = SeasonCache(rows,System.currentTimeMillis() + if (rows.isEmpty()) 120_000L else 6*60*60_000L) }
+            rows
+        }
+    }
+
+    /** Match by an independently verified air date, not the regional episode number. */
+    internal fun localizedByAirDate(record: Record,rows: List<CatalogEpisodeMetadata>): CatalogEpisodeMetadata? {
+        val aired = record.aired ?: return null
+        val sameDay = rows.filter { it.firstAiredMs?.let { date -> date / DAY == aired / DAY } == true }
+        return sameDay.singleOrNull()
+    }
+
+    internal fun localizedAnimeFromRows(order: AnimeResult,coordinates: Set<Pair<Int,Int>>,rows: List<CatalogEpisodeMetadata>): Map<Pair<Int,Int>,CatalogEpisodeMetadata> {
+        val absolute = order.records.mapNotNull { row -> row.absolute?.let { it to row } }.toMap()
+        val dayCounts = order.records.mapNotNull { it.aired?.div(DAY) }.groupingBy { it }.eachCount()
+        return coordinates.mapNotNull { coordinate ->
+            val record = order.matches[coordinate]?.record ?: order.identity?.canonical(coordinate.first,coordinate.second)?.let(absolute::get) ?: return@mapNotNull null
+            if (record.aired?.let { dayCounts[it / DAY] } != 1) return@mapNotNull null
+            val localized = localizedByAirDate(record,rows) ?: return@mapNotNull null
+            // A special split into two local parts may share a synopsis but must retain each part's title.
+            val split = order.identity?.canonical(coordinate.first,coordinate.second) != null && order.identity.uniqueCanonical(coordinate.first,coordinate.second) == null
+            coordinate to localized.copy(season=coordinate.first,episode=coordinate.second,title=localized.title.takeUnless { split },firstAiredMs=null)
+        }.toMap()
+    }
+
+    suspend fun localizedAnime(order: AnimeResult,media: TrackingTitle,coordinates: Set<Pair<Int,Int>>,language: String): Map<Pair<Int,Int>,CatalogEpisodeMetadata> {
+        if (coordinates.isEmpty() || order.seriesIds.keys.intersect(media.ids.keys).any { order.seriesIds[it] != media.ids[it] }) return emptyMap()
+        val target = media.copy(ids=order.seriesIds + media.ids)
+        val absolute = order.records.mapNotNull { row -> row.absolute?.let { it to row } }.toMap()
+        val seasons = coordinates.mapNotNull { key -> (order.matches[key]?.record ?: order.identity?.canonical(key.first,key.second)?.let(absolute::get))?.season }.distinct().take(6)
+        val rows = seasons.flatMap { localizedSeason(target,it,language) }
+        val mapped = localizedAnimeFromRows(order,coordinates,rows)
+        // Some catalogs, including long-running anime, group all episodes into season one.
+        if (1 in seasons || mapped.keys.containsAll(coordinates)) return mapped
+        return mapped + localizedAnimeFromRows(order,coordinates - mapped.keys,localizedSeason(target,1,language))
+    }
+
+    suspend fun localizedTrackerEpisodes(media: TrackingTitle,season: Int,language: String,episodes: List<CatalogEpisodeMetadata>): List<CatalogEpisodeMetadata> {
+        if (episodes.isEmpty()) return emptyList()
+        val rows = localizedSeason(media,season,language)
+        val index = rows.associateBy { it.episode }
+        val byDate = rows.filter { it.firstAiredMs != null }.groupBy { it.firstAiredMs!! / DAY }
+        return episodes.mapNotNull { episode ->
+            val aired = episode.firstAiredMs
+            val exact = if (aired != null) byDate[aired / DAY]?.singleOrNull() else null
+            val direct = index[episode.episode]?.takeIf { row -> aired != null && row.firstAiredMs?.let { kotlin.math.abs(it-aired) < DAY } == true }
+            val match = exact ?: direct ?: return@mapNotNull null
+            match.copy(season=episode.season,episode=episode.episode,firstAiredMs=null)
+        }
     }
     private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" }
     private fun JsonObject.int(key: String) = (get(key) as? JsonPrimitive)?.intOrNull

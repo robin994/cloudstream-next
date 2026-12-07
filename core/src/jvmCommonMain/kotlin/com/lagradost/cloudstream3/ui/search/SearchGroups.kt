@@ -10,12 +10,13 @@ import java.util.Locale
 
 /** Local, conservative identity matching. Provider IDs and URLs are not global IDs. */
 object SearchIdentity {
+    private val whitespace = Regex("\\s+")
     private val groupable = setOf(TvType.Movie, TvType.TvSeries, TvType.AsianDrama,
         TvType.Anime, TvType.AnimeMovie, TvType.OVA, TvType.Cartoon, TvType.Documentary)
 
     fun title(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT).replace('\u2019', '\'').replace('\u2013', '-').replace('\u2014', '-')
-        .trim().replace(Regex("\\s+"), " ")
+        .trim().replace(whitespace, " ")
 
     fun year(item: SearchResponse): Int? = when (item) {
         is MovieSearchResponse -> item.year
@@ -49,18 +50,26 @@ data class SearchGroup(val key: String, val items: List<SearchResponse>) {
 }
 
 object SearchGroups {
+    private fun sourceGroup(item: SearchResponse) = SearchGroup("source:${item.apiName.length}:${item.apiName}:${item.url}", listOf(item))
+
     fun build(items: List<SearchResponse>, merge: Boolean = true): List<SearchGroup> {
         val unique = items.distinctBy { it.apiName to it.url }
-        val candidates = unique.mapNotNull { item -> SearchIdentity.key(item)?.let { it to item } }.groupBy({ it.first }, { it.second })
+        if (!merge) return unique.map(::sourceGroup)
+        // Normalize each result once; check ambiguous provider groups once per key.
+        val keyed = unique.map { it to SearchIdentity.key(it) }
+        val candidates = keyed.mapNotNull { (item, key) -> key?.let { it to item } }.groupBy({ it.first }, { it.second })
+            .filterValues { matches ->
+                val sources = HashSet<String>(matches.size)
+                matches.all { sources.add(it.apiName) }
+            }
         val emitted = mutableSetOf<String>()
-        return unique.mapNotNull { item ->
-            val key = SearchIdentity.key(item)
-            val matches = candidates[key].orEmpty()
+        return keyed.mapNotNull { (item, key) ->
+            val matches = candidates[key]
             // A provider with multiple entries for the same key is ambiguous (editions, seasons).
             // Keep every result rather than guessing which entry matches another source.
-            if (merge && key != null && matches.map { it.apiName }.distinct().size == matches.size) {
+            if (key != null && matches != null) {
                 if (emitted.add(key)) SearchGroup("title:$key", matches) else null
-            } else SearchGroup("source:${item.apiName.length}:${item.apiName}:${item.url}", listOf(item))
+            } else sourceGroup(item)
         }
     }
 

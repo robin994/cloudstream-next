@@ -14,6 +14,24 @@ class EpisodeTitleCatalogTest {
     private fun local(n: Int, title: String? = null, season: Int = 1, date: Long? = null) = CatalogEpisodeMetadata(season,n,title,null,null,null,null,date)
     private fun record(n: Int, title: String = "Original episode $n", date: Long? = 0L) = EpisodeTitleCatalog.Record(n,1,n,mapOf("en" to title,"it" to "Titolo $n"),date)
 
+    @Test fun localizedAnimeUsesCanonicalAirDateAndKeepsSplitSpecialTitles() {
+        val aired = 10 * 86_400_000L
+        val first = record(11,date=aired)
+        val next = record(12,date=aired+86_400_000L)
+        val order = EpisodeTitleCatalog.AnimeResult(emptyMap(),AnimeEpisodeIdentity(mapOf((1 to 11) to 11,(1 to 12) to 11,(1 to 13) to 12)),listOf(first,next))
+        val rows = listOf(local(11,"Titolo originale speciale",date=aired).copy(overview="Trama speciale"),local(12,"Titolo seguente",date=next.aired).copy(overview="Trama seguente"))
+        val keys = setOf(1 to 11,1 to 12,1 to 13)
+        val mapped = EpisodeTitleCatalog.localizedAnimeFromRows(order,keys,rows)
+        assertEquals(keys,mapped.keys)
+        assertNull(mapped[1 to 11]?.title)
+        assertNull(mapped[1 to 12]?.title)
+        assertEquals("Trama speciale",mapped[1 to 12]?.overview)
+        assertEquals("Titolo seguente",mapped[1 to 13]?.title)
+        assertEquals(13,mapped[1 to 13]?.episode)
+        assertTrue(EpisodeTitleCatalog.localizedAnimeFromRows(order,keys,rows+rows.first().copy(episode=99)).keys.none { it.second in 11..12 })
+        assertTrue(EpisodeTitleCatalog.localizedAnimeFromRows(order.copy(records=order.records+record(99,date=aired)),keys,rows).keys.none { it.second in 11..12 })
+    }
+
     @Test fun anizipUsesAbsoluteKeyAndLanguageRatherThanTvdbNumber() {
         val json = Json.parseToJsonElement("""{"mappings":{"mal_id":21,"anilist_id":21},"episodes":{
             "1":{"episode":"1","title":{"it":"Il ragazzo di gomma","en":"Original title"},"seasonNumber":1,"episodeNumber":1},

@@ -18,6 +18,8 @@ import com.lagradost.cloudstream3.tracking.CatalogEpisodeMetadata;
 import com.lagradost.cloudstream3.tracking.CatalogLibraryProvider;
 import com.lagradost.cloudstream3.tracking.CatalogLibrarySnapshot;
 import com.lagradost.cloudstream3.tracking.CatalogMetadataProvider;
+import com.lagradost.cloudstream3.tracking.CatalogTranslationProvider;
+import com.lagradost.cloudstream3.tracking.CatalogTranslation;
 import com.lagradost.cloudstream3.tracking.CatalogFranchiseProvider;
 import com.lagradost.cloudstream3.tracking.CatalogRelatedSections;
 import com.lagradost.cloudstream3.tracking.TrackingTasteProvider;
@@ -38,7 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements PlaybackCoordinateProvider, CatalogLocalizedEpisodeProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
+final class TraktTrackingProvider implements PlaybackCoordinateProvider, CatalogLocalizedEpisodeProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogTranslationProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -69,6 +71,10 @@ final class TraktTrackingProvider implements PlaybackCoordinateProvider, Catalog
     @Override public CatalogInfo details(String profile,TrackingTitle media,String language){
         try {check();return api.details(session.client(profile),null,media,language);}
         catch(Exception e){throw new IllegalStateException("Trakt title details unavailable",e);}
+    }
+    @Override public CatalogTranslation translation(String profile,TrackingTitle media,String language){
+        try{check();return api.translation(session.client(profile),null,media,language);}
+        catch(Exception e){throw new IllegalStateException("Trakt translation unavailable",e);}
     }
     @Override public List<CatalogEntry> related(String profile,TrackingTitle media,int limit){
         try {check();return api.related(session.client(profile),media,limit);}

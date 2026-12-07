@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.tracking.CatalogEntry
+import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
 
 /** The whole shelf, including its heading and spacing, is absent until there are results. */
@@ -49,7 +50,9 @@ internal class CatalogRelatedShelf(context: Context, private val wide: Boolean, 
         isVisible = entries.isNotEmpty()
     }
     fun setHeading(text: String) { heading.text = text }
-    private class Holder(val root: LinearLayout,val poster: ImageView,val title: TextView,val year: TextView) : RecyclerView.ViewHolder(root)
+    private class Holder(val root: LinearLayout,val poster: ImageView,val title: TextView,val year: TextView) : RecyclerView.ViewHolder(root) {
+        val localization = CatalogTextBinding(root)
+    }
     private inner class Cards : RecyclerView.Adapter<Holder>() {
         var items = emptyList<CatalogEntry>()
         override fun getItemCount() = items.size
@@ -78,11 +81,17 @@ internal class CatalogRelatedShelf(context: Context, private val wide: Boolean, 
             val entry = items[position]
             holder.title.text = entry.media.title; holder.year.text = entry.media.year?.toString().orEmpty()
             holder.root.contentDescription = listOfNotNull(entry.media.title,entry.media.year?.toString()).joinToString(" · ")
+            holder.localization.bind(DataStoreHelper.currentAccount, entry.media) { translation ->
+                val title = translation.title ?: entry.media.title
+                holder.title.text = title
+                holder.root.contentDescription = listOfNotNull(title,entry.media.year?.toString()).joinToString(" · ")
+            }
             holder.poster.loadImage(null as String?); holder.poster.setImageDrawable(null)
             holder.poster.loadImage(entry.media.posterUrl ?: entry.backdropUrl)
             holder.root.setOnClickListener { items.getOrNull(holder.bindingAdapterPosition)?.let(open) }
         }
         override fun onViewRecycled(holder: Holder) {
+            holder.localization.clear()
             holder.poster.loadImage(null as String?); holder.poster.setImageDrawable(null)
             holder.root.setOnClickListener(null)
             super.onViewRecycled(holder)

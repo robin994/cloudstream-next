@@ -41,6 +41,21 @@ class SearchGroupsTest {
         assertEquals(3, SearchGroups.build(listOf(one, two, three)).size)
         assertEquals(1, SearchGroups.build(listOf(one, three)).size)
     }
+    @Test fun manyProvidersPreserveInterleavedPriorityAndAmbiguousEditions() {
+        val providers = (0 until 20).map { number -> object : MainAPI() { override var name = "Fixture $number" } }
+        val items = (0 until 100).flatMap { title -> providers.map { source ->
+            source.newMovieSearchResponse("Film $title", "film-$title", fix = false) { year = 2024 }
+        } }
+        val groups = SearchGroups.build(items)
+        assertEquals(100, groups.size)
+        assertEquals((0 until 100).map { "Film $it" }, groups.map { it.primary.name })
+        assertTrue(groups.all { group -> group.items.size == 20 && group.sources.map { it.apiName } == providers.map { it.name } })
+        val ambiguous = providers.first().newMovieSearchResponse("Film 0", "film-0-edition", fix = false) { year = 2024 }
+        val withEdition = SearchGroups.build(items + ambiguous)
+        assertEquals(120, withEdition.size)
+        assertEquals(21, withEdition.count { it.primary.name == "Film 0" })
+        assertEquals(2000, SearchGroups.build(items + items.first(), merge = false).size)
+    }
     @Test fun columnsDependOnPaneWidthNotDeviceWidth() {
         assertEquals(1, SearchGroups.columns(80, 120))
         assertEquals(3, SearchGroups.columns(400, 120))

@@ -17,6 +17,11 @@ interface CatalogMetadataProvider : CatalogProvider {
     fun details(profileId: String, media: TrackingTitle, language: String): CatalogInfo?
 }
 
+/** Optional lightweight title translation, independent of the full detail request. */
+interface CatalogTranslationProvider : CatalogProvider {
+    fun translation(profileId: String, media: TrackingTitle, language: String): CatalogTranslation?
+}
+
 /** Optional title-specific recommendations; similarity does not imply a franchise relationship. */
 interface CatalogRelatedProvider : CatalogProvider {
     fun related(profileId: String, media: TrackingTitle, limit: Int): List<CatalogEntry>

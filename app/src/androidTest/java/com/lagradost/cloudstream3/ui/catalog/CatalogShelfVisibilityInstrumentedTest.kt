@@ -128,6 +128,33 @@ class CatalogShelfVisibilityInstrumentedTest {
         }
     }
 
+    @Test fun heroMembershipMatchesIndividualLookupsAndRespectsExclusions() {
+        val profile = "next-hero-membership-${UUID.randomUUID()}"
+        val saved = TrackingTitle("Saved", TrackingKind.MOVIE, 2024, mapOf("trakt" to "100"))
+        val remote = TrackingTitle("Remote", TrackingKind.SHOW, 2024, mapOf("trakt" to "200"))
+        val hidden = TrackingTitle("Excluded", TrackingKind.MOVIE, 2024, mapOf("trakt" to "300"))
+        val conflicting = remote.copy(ids = mapOf("trakt" to "999"))
+        val alias = saved.copy(title = "Localized title")
+        val absent = TrackingTitle("Absent", TrackingKind.MOVIE, 2024, emptyMap())
+        try {
+            assertTrue(CatalogStore.toggle(profile, saved))
+            CatalogStore.setRemote(profile, listOf(remote, hidden))
+            CatalogStore.remove(profile, hidden)
+            val titles = listOf(saved, alias, remote, hidden, conflicting, absent)
+            val expected = titles.filter { CatalogStore.contains(profile, it) }.toSet()
+            assertEquals(setOf(saved, alias, remote), expected)
+            assertEquals(expected, CatalogStore.membership(profile, titles))
+            val entries = titles.map { CatalogEntry(it, null, null, null, null) }
+            val states = CatalogActionState.read(profile, entries)
+            assertEquals(expected, states.filterValues { it.saved }.keys.map { it.media }.toSet())
+            assertEquals(R.string.next_catalog_remove, states[entries.first()]?.label(entries.first()))
+            assertEquals(R.string.next_catalog_save, states[entries.last()]?.label(entries.last()))
+        } finally {
+            CatalogStore.setRemote(profile, emptyList())
+            com.lagradost.cloudstream3.CloudStreamApp.removeKeys(profile)
+        }
+    }
+
     @Test fun resumeArtworkSurvivesCacheAndKeepsSourceHeadersSeparate() {
         val profile = "next-resume-art-test-${UUID.randomUUID()}"
         val other = "next-resume-other-test-${UUID.randomUUID()}"

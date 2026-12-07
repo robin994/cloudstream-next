@@ -47,6 +47,15 @@ object CatalogStore {
         return snapshot.saved.filter { excluded.find(it) == null }
     }
     @Synchronized fun contains(profile: String, media: TrackingTitle) = !isExcluded(profile, media) && (saved(profile) + remote[profile].orEmpty() + legacy(profile)).any { CatalogIdentity.same(it, media) }
+    /** One storage scan for the whole hero, instead of reading bookmarks for each slide. Call on IO. */
+    @Synchronized internal fun membership(profile: String, titles: List<TrackingTitle>): Set<TrackingTitle> {
+        if (titles.isEmpty()) return emptySet()
+        val excluded = CatalogIdentityIndex<Unit>().apply { hidden(profile).forEach { add(it, Unit) } }
+        val included = CatalogIdentityIndex<Unit>().apply {
+            (saved(profile) + remote[profile].orEmpty() + legacy(profile)).forEach { add(it, Unit) }
+        }
+        return titles.filterTo(HashSet()) { excluded.find(it) == null && included.find(it) != null }
+    }
     @Synchronized fun reserve(profile: String, media: TrackingTitle) {
         setKey(hiddenPath(profile), hidden(profile).filterNot { CatalogIdentity.same(it, media) }.toTypedArray())
         if (saved(profile).none { CatalogIdentity.same(it, media) }) setKey(path(profile), (listOf(savedTitle(media)) + saved(profile)).toTypedArray())

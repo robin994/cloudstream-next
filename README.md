@@ -85,6 +85,8 @@ Trakt is bundled in Next. No extra tracking extension is needed. The service is 
 
 If QR setup is unavailable, choose manual entry on the TV. If the Trakt API rejects authorization, check your application approval and the official developer instructions. The wizard cannot grant API access or bypass service restrictions.
 
+Catalog titles and descriptions follow the app language (or the device language by default). Next prefers Trakt translations and uses TMDB metadata as a fallback when a verified ID is available. If a translation does not exist, the original metadata remains available. Anime episode localization preserves the source edition's numbering and verified filler mapping instead of substituting tracker episode numbers.
+
 ### 3. Browse, discover and search
 
 | Area | How to use it |

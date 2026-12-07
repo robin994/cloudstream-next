@@ -50,6 +50,7 @@ object SearchResultBuilder {
         itemView: View,
         nextFocusUp: Int? = null,
         nextFocusDown: Int? = null,
+        loadArtwork: Boolean = true,
         colorCallback: ((Palette) -> Unit)? = null
     ) {
         val cardView: ImageView = itemView.findViewById(R.id.imageView)
@@ -132,11 +133,13 @@ object SearchResultBuilder {
         cardText?.text = card.name
         cardText?.isVisible = showTitle
         cardView.isVisible = true
-        if (!card.posterUrl.isNullOrEmpty()) {
-            cardView.loadImage(card.posterUrl, card.posterHeaders) {
-                error { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
-            }
-        } else cardView.loadImage(R.drawable.default_cover)
+        if (loadArtwork) {
+            if (!card.posterUrl.isNullOrEmpty()) {
+                cardView.loadImage(card.posterUrl, card.posterHeaders) {
+                    error { getImageFromDrawable(itemView.context, R.drawable.default_cover) }
+                }
+            } else cardView.loadImage(R.drawable.default_cover)
+        }
 
         fun click(view: View?) {
             clickCallback.invoke(

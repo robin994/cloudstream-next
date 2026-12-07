@@ -30,6 +30,9 @@ data class CatalogEntry(
     val releaseLabel: String?,
 )
 
+/** Display text only. Never replaces the canonical title used for playback matching. */
+data class CatalogTranslation(val title: String?, val overview: String?)
+
 /** Explicit work relationships and general similarity are distinct metadata. */
 data class CatalogRelatedSections(
     val franchise: List<CatalogEntry>,
