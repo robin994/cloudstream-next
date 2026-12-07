@@ -66,6 +66,16 @@
     <string name="next_search_scope_label">Cerca in</string>
     <string name="next_search_current_named">Fonte corrente: %1$s</string>
     <string name="next_tracking_services">Servizi di tracking</string>
+    <string name="next_tracking_preferences">Preferenze</string>
+    <string name="next_tracking_default">Servizio di tracking predefinito</string>
+    <string name="next_tracking_default_description">Usato per Per te, Scopri e tracking. Collega un servizio qui sotto per selezionarlo.</string>
+    <string name="next_tracking_connected">Collegato</string>
+    <string name="next_tracking_not_connected">Non collegato</string>
+    <string name="next_tracking_default_badge">Predefinito</string>
+    <string name="next_tracking_playback_sync">Sincronizzazione riproduzione</string>
+    <string name="next_tracking_playback_sync_description">Sincronizza i nuovi progressi di visione con l’account predefinito. Puoi disattivarla in qualsiasi momento.</string>
+    <string name="next_tracking_sync_unavailable">Collega e seleziona un servizio compatibile per sincronizzare la riproduzione.</string>
+    <string name="next_tracking_default_sync_notice">Quando colleghi un servizio di tracking compatibile, la sincronizzazione dei nuovi progressi di visione è attiva per impostazione predefinita se il servizio è selezionato. Puoi disattivarla nei Servizi di tracking. La cronologia locale precedente non viene caricata automaticamente.</string>
     <string name="next_tracking_disabled">Disattivato (solo cronologia locale)</string>
     <string name="next_tracking_no_extension">Installa una estensione di tracking compatibile. La cronologia locale viene conservata anche senza un servizio.</string>
     <string name="next_tracking_configure">Collega o gestisci account</string>

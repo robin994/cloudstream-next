@@ -16,55 +16,48 @@ class TrackingUi(private val activity: FragmentActivity, private val importExten
         if (!activity.isFinishing && !activity.isDestroyed)
             AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton(android.R.string.ok, null).show()
     }
-    fun manage() {
-        BundledTracking.ensureLoaded(activity)
-        val profile = DataStoreHelper.currentAccount
-        val providers = TrackingRegistry.providers.list()
-        val entries = listOf(text(R.string.next_tracking_disabled), text(R.string.next_tracking_import)) + providers.map { provider ->
-            provider.name + if (TrackingRegistry.selection(profile) == provider.id) " ✓" else ""
-        }
-        AlertDialog.Builder(activity).setTitle(R.string.next_tracking_services).setItems(entries.toTypedArray()) { _, index ->
-            if (DataStoreHelper.currentAccount != profile) return@setItems
-            when (index) {
-                0 -> TrackingRegistry.select(profile, null)
-                1 -> AlertDialog.Builder(activity).setTitle(R.string.next_tracking_import).setMessage(R.string.next_tracking_import_warning)
-                    .setPositiveButton(android.R.string.ok) { _, _ -> importExtension() }.setNegativeButton(android.R.string.cancel, null).show()
-                else -> providerMenu(profile, providers[index - 2])
-            }
-        }.setNegativeButton(android.R.string.cancel, null).show()
+    fun importProvider() {
+        AlertDialog.Builder(activity).setTitle(R.string.next_tracking_import).setMessage(R.string.next_tracking_import_warning)
+            .setPositiveButton(android.R.string.ok) { _, _ -> importExtension() }.setNegativeButton(android.R.string.cancel, null).show()
     }
-    private fun providerMenu(profile: String, provider: TrackingProvider) {
+    fun manageProvider(provider: TrackingProvider) {
+        val profile = DataStoreHelper.currentAccount
         if (TrackingRegistry.providers.get(provider.id) !== provider) return
         val identity = TrackingRegistry.identity(profile)
         val connected = runCatching { provider.isConnected(identity) }.getOrDefault(false)
         val entries = mutableListOf(text(R.string.next_tracking_configure))
-        if (connected) entries.addAll(listOf(text(R.string.next_tracking_select), text(R.string.next_tracking_sync), text(R.string.next_tracking_history)))
-        if (connected && provider is TrackingTasteProvider) entries.add(text(R.string.next_tracking_sync_taste))
-        val playbackIndex = if (connected && provider is PlaybackSyncProvider) entries.size.also {
-            entries.add(text(if (PlaybackSync.enabled(profile,provider)) R.string.next_cloud_disable else R.string.next_cloud_enable))
-        } else -1
+        if (connected) entries.addAll(listOf(text(R.string.next_tracking_sync), text(R.string.next_tracking_history)))
+        if (connected && provider is TrackingTasteProvider && TrackingRegistry.active(profile) === provider) entries.add(text(R.string.next_tracking_sync_taste))
         AlertDialog.Builder(activity).setTitle(provider.name).setItems(entries.toTypedArray()) { _, index ->
             if (DataStoreHelper.currentAccount != profile || TrackingRegistry.providers.get(provider.id) !== provider) return@setItems
-            if (index == playbackIndex && provider is PlaybackSyncProvider) {
-                if (PlaybackSync.enabled(profile,provider)) PlaybackSync.enable(profile,provider,false)
-                else AlertDialog.Builder(activity).setTitle(R.string.next_cloud_enable).setMessage(R.string.next_cloud_consent)
-                    .setPositiveButton(android.R.string.ok) { _,_ ->
-                        if (DataStoreHelper.currentAccount == profile && TrackingRegistry.providers.get(provider.id) === provider) {
-                            TrackingRegistry.select(profile,provider.id)
-                            PlaybackSync.enable(profile,provider,true)
-                        }
-                    }.setNegativeButton(android.R.string.cancel,null).show()
-                return@setItems
-            }
             when (index) {
-                0 -> runCatching { provider.configure(activity, identity, Runnable { TrackingRegistry.providers.changed() }) }.onFailure { message(provider.name, text(R.string.next_tracking_error)) }
-                1 -> TrackingRegistry.select(profile, provider.id)
-                2 -> confirmSync(profile, provider)
-                4 -> if (provider is TrackingTasteProvider && TrackingRegistry.active(profile) === provider) activity.lifecycleScope.launch {
+                0 -> {
+                    val configure: () -> Unit = {
+                        if (DataStoreHelper.currentAccount == profile && TrackingRegistry.providers.get(provider.id) === provider) {
+                            runCatching {
+                                provider.configure(activity, identity, Runnable {
+                                    if (!connected && DataStoreHelper.currentAccount == profile &&
+                                        TrackingRegistry.providers.get(provider.id) === provider &&
+                                        TrackingRegistry.selection(profile) == null &&
+                                        runCatching { provider.isConnected(identity) }.getOrDefault(false)) {
+                                        TrackingRegistry.select(profile, provider.id)
+                                    } else TrackingRegistry.providers.changed()
+                                })
+                            }.onFailure { message(provider.name, text(R.string.next_tracking_error)) }
+                        }
+                    }
+                    if (!connected && provider is PlaybackSyncProvider) AlertDialog.Builder(activity)
+                        .setTitle(R.string.next_tracking_configure).setMessage(R.string.next_tracking_default_sync_notice)
+                        .setPositiveButton(android.R.string.ok) { _, _ -> configure() }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                    else configure()
+                }
+                1 -> confirmSync(profile, provider)
+                3 -> if (provider is TrackingTasteProvider && TrackingRegistry.active(profile) === provider) activity.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { TasteJournal.sync(profile, provider, identity) }
                     if (DataStoreHelper.currentAccount == profile) message(provider.name, activity.getString(R.string.next_tracking_sync_result, result.first, result.second))
                 }
-                3 -> runWithProvider(profile, provider, { provider.history(identity, 30) }) { history ->
+                2 -> runWithProvider(profile, provider, { provider.history(identity, 30) }) { history ->
                     message(provider.name, history.joinToString("\n") { it.media.title + (it.episode?.let { episode -> " · $episode" } ?: "") }.ifBlank { text(R.string.next_tracking_empty) })
                 }
             }

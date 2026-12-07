@@ -7,6 +7,7 @@
     <item type="id" name="next_nav_tv" />
     <string name="next_tv">TV</string>
     <string name="next_tv_settings">TV settings</string>
+    <item type="id" name="next_tv_settings_back" />
     <string name="next_tv_preferred_source">TV source</string>
     <string name="next_tv_source_none">No compatible source</string>
     <string name="next_tv_source_disabled">None</string>
@@ -89,6 +90,16 @@
     <item type="id" name="next_tracking_settings" />
     <item type="id" name="next_recommendations" />
     <string name="next_tracking_services">Tracking services</string>
+    <string name="next_tracking_preferences">Preferences</string>
+    <string name="next_tracking_default">Default tracking service</string>
+    <string name="next_tracking_default_description">Used for For You, Discover and tracking. Connect a service below to select it.</string>
+    <string name="next_tracking_connected">Connected</string>
+    <string name="next_tracking_not_connected">Not connected</string>
+    <string name="next_tracking_default_badge">Default</string>
+    <string name="next_tracking_playback_sync">Playback synchronization</string>
+    <string name="next_tracking_playback_sync_description">Sync new playback progress with the default account. You can turn this off at any time.</string>
+    <string name="next_tracking_sync_unavailable">Connect and select a compatible tracking service to sync playback.</string>
+    <string name="next_tracking_default_sync_notice">When you connect a compatible tracking service, synchronization of new playback progress is enabled by default if that service is selected. You can turn it off in Tracking services. Existing local history is not automatically uploaded.</string>
     <string name="next_tracking_disabled">Disabled (local history only)</string>
     <string name="next_tracking_no_extension">Install a compatible tracking extension. Local watch history is kept even without a service.</string>
     <string name="next_tracking_configure">Connect or manage account</string>

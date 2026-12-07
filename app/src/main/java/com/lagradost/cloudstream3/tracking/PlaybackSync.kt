@@ -45,20 +45,22 @@ internal object PlaybackSync {
         val binding=runCatching { provider.playbackAccountKey(identity) }.getOrNull()?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,128}")) } ?: return null
         return Session(profile,identity,provider,binding)
     }
-    fun enabled(profile: String,provider: PlaybackSyncProvider): Boolean = session(profile,provider)?.let { getKey<Boolean>("${it.path}/enabled") == true } == true
+    private fun enabled(session: Session): Boolean = getKey<Boolean>("${session.path}/enabled") != false
+    fun enabled(profile: String,provider: PlaybackSyncProvider): Boolean = session(profile,provider)?.let(::enabled) == true
     fun enable(profile: String,provider: PlaybackSyncProvider,value: Boolean) {
         val session=session(profile,provider) ?: return
         setKey("${session.path}/enabled",value)
         if (!value) { setKey("${session.path}/queue",emptyArray<Queued>()); cache.remove(session.path) }
         PersonalLibraryChanges.notifyChanged()
+        TrackingRegistry.providers.changed()
         if (value) request(session)
     }
     fun active(profile: String): Session? {
         val provider=TrackingRegistry.active(profile) as? PlaybackSyncProvider ?: return null
-        return session(profile,provider)?.takeIf { getKey<Boolean>("${it.path}/enabled") == true }
+        return session(profile,provider)?.takeIf(::enabled)
     }
     private fun valid(s: Session) = DataStoreHelper.currentAccount == s.profile && TrackingRegistry.active(s.profile) === s.provider &&
-        TrackingRegistry.identity(s.profile) == s.identity && runCatching { s.provider.playbackAccountKey(s.identity) }.getOrNull() == s.binding && getKey<Boolean>("${s.path}/enabled") == true
+        TrackingRegistry.identity(s.profile) == s.identity && runCatching { s.provider.playbackAccountKey(s.identity) }.getOrNull() == s.binding && enabled(s)
     private fun queue(s: Session) = getKey<Array<Queued>>("${s.path}/queue")?.toList().orEmpty()
     @Synchronized private fun put(s: Session,value: Queued) {
         if (!valid(s)) return

@@ -10,11 +10,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
+import androidx.navigation.fragment.findNavController
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.utils.DataStoreHelper
@@ -40,14 +42,32 @@ class LiveTvSettingsFragment : Fragment() {
             cornerRadius = dp(12).toFloat(); setColor(surface)
             if (focused) setStroke(dp(2),Color.WHITE)
         }
+        val back = ImageButton(ctx).apply {
+            id = R.id.next_tv_settings_back
+            setImageResource(R.drawable.ic_baseline_arrow_back_24)
+            setColorFilter(fg)
+            contentDescription = getString(R.string.next_catalog_back)
+            isFocusable = true; isClickable = true
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), shape(true))
+                addState(intArrayOf(), shape(false))
+            }
+            setOnClickListener { findNavController().popBackStack() }
+        }
         val column = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24),dp(20),dp(24),dp(24))
-            addView(TextView(ctx).apply {
-                setText(R.string.next_tv_settings); textSize = 26f; setTextColor(fg)
-                typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL)
-                setPadding(0,0,0,dp(16))
-            })
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(TextView(ctx).apply {
+                    setText(R.string.next_tv_settings); textSize = 26f; setTextColor(fg)
+                    typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                    setPadding(dp(16), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         }
         fun row(action: () -> Unit) = TextView(ctx).apply {
             id = View.generateViewId(); textSize = 17f; setTextColor(fg); isFocusable = true; isClickable = true
@@ -62,7 +82,7 @@ class LiveTvSettingsFragment : Fragment() {
         sourceRow = row(::chooseSource)
         countryRow = row(::chooseCountry)
         guideRow = row(::chooseGuide)
-        val rows = listOfNotNull(sourceRow,countryRow,guideRow)
+        val rows = listOfNotNull(back,sourceRow,countryRow,guideRow)
         rows.forEachIndexed { i, row ->
             row.nextFocusUpId = rows.getOrNull(i-1)?.id ?: R.id.next_nav_settings
             row.nextFocusDownId = rows.getOrNull(i+1)?.id ?: row.id

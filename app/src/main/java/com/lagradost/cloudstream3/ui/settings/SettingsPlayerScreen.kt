@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.actions.VideoClickActionHolder
+import com.lagradost.cloudstream3.ui.player.PlayerPipHelper.isPIPAllowedOnDevice
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityProfileDialog
 import com.lagradost.cloudstream3.ui.settings.SettingsFragment.Companion.getFolderSize
 import com.lagradost.cloudstream3.ui.subtitles.ChromecastSubtitlesFragment
@@ -152,6 +153,7 @@ object SettingsPlayerScreen : SearchableSettings {
 
                     Preference.PreferenceItem.SwitchPreference(
                         preference = settings.player.pipEnabled,
+                        enabled = context.isPIPAllowedOnDevice(),
                         title = stringResource(R.string.picture_in_picture),
                         subtitle = stringResource(R.string.picture_in_picture_des),
                         icon = painterResource(R.drawable.pip_24px),

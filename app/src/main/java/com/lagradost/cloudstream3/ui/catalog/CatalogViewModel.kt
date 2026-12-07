@@ -59,9 +59,20 @@ data class CatalogState(
 }
 
 class CatalogViewModel : ViewModel() {
-    private val _personal = MutableLiveData(true)
+    private val _personal = MutableLiveData(false)
     val personal: LiveData<Boolean> = _personal
-    fun selectPersonal(value: Boolean) { if (_personal.value != value) _personal.value = value }
+    private var personalProfile: String? = null
+    private var personalAvailable = false
+    fun selectPersonal(value: Boolean) {
+        val next = value && TrackingRegistry.active(DataStoreHelper.currentAccount) != null
+        if (_personal.value != next) _personal.value = next
+    }
+    fun updatePersonalAvailability(profile: String, available: Boolean) {
+        val entering = personalProfile != profile || (!personalAvailable && available)
+        personalProfile = profile
+        personalAvailable = available
+        if (entering || !available) selectPersonal(available)
+    }
     private val _state = MutableLiveData(CatalogState())
     private val _renderState = MutableLiveData(CatalogState())
     val state: LiveData<CatalogState> = _renderState

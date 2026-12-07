@@ -63,7 +63,9 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
     var onFilter: (BrowseFilter) -> Unit = {}
     var onRecommendations: () -> Unit = {}
     var onBrowseSources: () -> Unit = {}
-    private var personalHome = true
+    private var personalHome = false
+    private var trackingAvailable = false
+    private var discoverAvailable = false
     private val sourceRowsFocus = HomeContentFocus.SourceRows()
     fun cancelPendingSourceFocus() = sourceRowsFocus.cancel()
     private var selected = R.id.navigation_home
@@ -244,11 +246,22 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         val hadFocus = tabs[R.id.next_nav_tv]?.hasFocus() == true
         liveTvAvailable = value
         render()
-        if (!value && hadFocus) tabs[R.id.next_nav_discover]?.requestFocus()
+        if (!value && hadFocus) (tabs[R.id.next_nav_discover]?.takeIf { it.isVisible } ?: tabs[R.id.next_nav_home])?.requestFocus()
+    }
+    fun setTrackingAvailable(value: Boolean, discover: Boolean) {
+        if (trackingAvailable == value && discoverAvailable == discover) return
+        val focusedPersonal = recommendations.hasFocus()
+        val focusedDiscover = tabs[R.id.next_nav_discover]?.hasFocus() == true
+        trackingAvailable = value
+        discoverAvailable = discover
+        if (!value) { personalHome = false; sourceRowsFocus.cancel() }
+        render()
+        if (!value && focusedPersonal) browseSources.requestFocus()
+        if (!discover && focusedDiscover) tabs[R.id.next_nav_home]?.requestFocus()
     }
     fun setSource(name: String?, types: Set<TvType>) { sourceName = name; sourceTypes = types; render() }
     fun setFilter(value: BrowseFilter) { filter = value; render() }
-    fun setPersonalHome(value: Boolean) { if (personalHome != value) sourceRowsFocus.cancel(); personalHome = value; render() }
+    fun setPersonalHome(value: Boolean) { val next = value && trackingAvailable; if (personalHome != next) sourceRowsFocus.cancel(); personalHome = next; render() }
     fun setHomeEmpty(value: Boolean) { homeEmpty = value; render() }
     fun focusSelected(): Boolean = tabs[tabId(selected)]?.requestFocus() == true
     fun ownsFocus(view: View?): Boolean {
@@ -289,13 +302,13 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         val browse = home && !personalHome
         val available = BrowseCategory.available(sourceTypes)
         categoryPills.forEach { (category, view) -> view.isVisible = browse && category in available }
-        recommendations.isVisible = home
+        recommendations.isVisible = home && trackingAvailable
         browseSources.isVisible = home
         recommendations.isSelected = personalHome
         browseSources.isSelected = !personalHome
         categoryScroll.isVisible = home
         source.isVisible = browse
-        actions.isVisible = selected == R.id.navigation_home
+        actions.isVisible = browse
         source.text = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources) + " \u2304"
             else (sourceName ?: context.getString(R.string.next_select_source)) + " \u2304"
         source.contentDescription = if (selected == R.id.navigation_search) context.getString(R.string.next_search_sources)
@@ -303,6 +316,7 @@ class NextNavigationBar @JvmOverloads constructor(context: Context, attrs: Attri
         notice.isVisible = browse && homeEmpty && filter.category != BrowseCategory.ALL
         audioRow.isVisible = browse && filter.category == BrowseCategory.ANIME && BrowseCategory.ANIME in available
         tabs[R.id.next_nav_tv]?.isVisible = liveTvAvailable
+        tabs[R.id.next_nav_discover]?.isVisible = discoverAvailable
         navigation.forEach { (id, dest, _) -> tabs[id]?.isSelected = dest == selected }
         categoryPills.forEach { (c, v) -> v.isSelected = c == filter.category }
         audioPills.forEach { (a, v) -> v.isSelected = a == filter.audio }

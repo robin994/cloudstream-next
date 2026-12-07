@@ -6,7 +6,7 @@
 
 **A modern, TV-first experience built on CloudStream.**
 
-CloudStream Next is an independent, open-source experimental fork of [CloudStream](https://github.com/recloudstream/cloudstream). It reimagines the interface for phones, tablets and televisions while retaining the original Android player and extension-based architecture.
+CloudStream Next is an independent, open-source experimental fork of [CloudStream](https://github.com/recloudstream/cloudstream). It is designed primarily for Android TV and Fire TV, with experimental phone and tablet layouts, while retaining the original Android player and extension-based architecture.
 
 Next is currently in **alpha**. Expect occasional bugs and incomplete features. It is not an official release of the original CloudStream project.
 
@@ -65,6 +65,59 @@ Only the latest downloadable build is kept on GitHub. The permanent download URL
 
 See the [latest release notes](https://github.com/robin994/cloudstream-next/releases/tag/next-latest).
 
+## User guide
+
+### 1. Set up your profile and sources
+
+- Create a local profile on first launch. Switch profiles using the avatar in the top navigation bar; each profile has its own lists, history, source preferences and tracking connection.
+- Open **Settings > Extensions** to add a trusted extension repository and install compatible sources. Next does not provide any streaming sources or subscriptions itself.
+- Open **Home > Sources**, use the source selector in the top bar and browse the categories provided by that extension. Search and Library work without a tracking account.
+
+### 2. Connect Trakt and enable For You
+
+Trakt is bundled in Next. No extra tracking extension is needed. The service is optional; a Trakt account and an approved API application are required for its catalog and account features.
+
+1. Open **Settings > Tracking services > Trakt > Connect or manage account**.
+2. On TV, choose **Connect using phone (QR code)**. Connect the phone and TV to the same trusted local network, scan the QR code, and keep the setup dialog open on the TV.
+3. Follow the four-step browser wizard: register or sign in on Trakt, create an authorized personal API app in the official [Trakt developer portal](https://developer.trakt.tv/apps), and paste its public **Client ID**. The wizard explains the required account verification and app configuration. If you already have an approved Client ID, skip directly to step 3. Never enter your password or Client Secret into the local wizard.
+4. Generate the temporary activation code. Use **Copy code and open Trakt**, or copy it manually if your browser blocks clipboard access. Paste the code into the official Trakt activation page and authorize the connection. The TV detects successful authorization automatically.
+5. In **Settings > Tracking services**, select the connected account as the **Default tracking service**. The first successfully connected service is selected automatically when appropriate. For You appears only when a default service is connected; Discover also requires catalog support. You can change or disable the default later.
+
+If QR setup is unavailable, choose manual entry on the TV. If the Trakt API rejects authorization, check your application approval and the official developer instructions. The wizard cannot grant API access or bypass service restrictions.
+
+### 3. Browse, discover and search
+
+| Area | How to use it |
+| --- | --- |
+| For You | Personalized shelves, trending banner, upcoming releases, My List and Continue Watching from the connected default catalog and local profile. |
+| Sources | Browse an installed video extension directly. Available categories depend on the extension. |
+| Discover | Browse trending, popular and upcoming catalog titles by media type. A catalog result is not a guarantee of playback availability. |
+| Search | Enter a title and open the search filter to select media types and source extensions. Settings > UI > Group duplicate results combines matching titles; turn it off to see separate source sections. |
+| Library | Access local watch history, favorites, My List and watch status categories, with supported remote collections when connected. |
+
+Open a title to see its description, artwork, available trailers, related titles and playback options. Catalog entries are matched to available authorized video sources. For long-running series, use the episode range or numeric jump control; navigate between seasons with the previous and next controls. Episode artwork, localized titles and filler labels depend on reliable metadata.
+
+### 4. Continue watching on another TV
+
+Connect the same tracking account on both devices, select it as the default in each corresponding local profile, and leave **Playback synchronization** enabled in **Settings > Tracking services**. It is enabled by default for a compatible connected account; explicit opt-outs are retained. The player sends supported new playback checkpoints and completion progress. Existing local history is not automatically uploaded; use the explicit history synchronization action if needed. Cross-device playback is experimental and may skip titles that cannot be matched reliably. The local library remains usable offline.
+
+### 5. Configure Live TV and the guide
+
+1. Install a compatible authorized live TV extension.
+2. Open **Settings > TV settings** and choose a preferred TV source. Choose None to hide the TV tab.
+3. Leave the guide on **Automatic guide** for an extension-provided EPG or automatic country fallback. Select a fallback country, or enter an authorized HTTPS XMLTV/XMLTV.gz guide if required.
+4. Open **TV** in the top navigation, move through the channel/programme guide with the remote, and press OK on a channel to play it. Use numeric channel selection to jump directly to a channel number.
+
+The EPG only displays reliable channel matches. Use the back arrow in TV settings to return to the settings menu. Picture-in-Picture is disabled on TV devices and the explicit TV layout; compatible mobile devices retain the option.
+
+### 6. Troubleshooting
+
+- Missing For You or Discover: check that a compatible tracking service is connected and selected as the default for this profile.
+- Empty TV tab or missing programme information: check the preferred TV extension, country and guide configuration.
+- QR page not reachable: check that both devices share a trusted local network without client isolation; otherwise use manual entry. Android emulators may require local port forwarding for development tests.
+- Unexpected search results: review the selected media types and sources, and try disabling duplicate grouping. Some extensions supply incomplete or incorrect metadata.
+- For performance or playback issues, include your device model, Android version, Next version and reproducible steps in a bug report. Next is TV-first and alpha; mobile layout and device-specific performance are still being improved.
+
 ## What's new in Next?
 
 ### Redesigned interface
@@ -102,8 +155,10 @@ See the [latest release notes](https://github.com/robin994/cloudstream-next/rele
 ### Optional Trakt integration
 
 - Trakt is included in the Android app; no separate tracking-extension download is required.
+- TV phone-assisted Trakt setup: scan the QR code and follow the browser wizard to register or sign in, create an authorized personal API app, paste its Client ID and activate on the official Trakt page. Existing Client IDs can skip straight to entry. Manual setup remains available.
 - Personalized recommendations, trending titles, watchlist display, watch history and rating feedback with a connected account.
-- Experimental, opt-in cross-device playback checkpoints for recognized movies and episodes.
+- Settings > Tracking services: connect an account, choose the default service per profile, and manage cross-device playback synchronization (on by default for compatible connected services, can be disabled).
+- For You is shown only when the default tracking service is connected; Discover also requires catalog support. Otherwise Home opens Sources and the local Library remains available.
 - Replaceable tracking and catalog extension interfaces: Next is not tied to a single metadata service.
 
 Local history remains available without a tracking account. Cross-device playback sync is experimental, especially for regional episode-number mappings; it does not synchronize all settings, extensions or credentials. Metadata and translations depend on provider coverage and availability.

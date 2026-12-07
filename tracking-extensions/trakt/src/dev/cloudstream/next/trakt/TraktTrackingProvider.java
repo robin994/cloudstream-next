@@ -3,6 +3,8 @@ package dev.cloudstream.next.trakt;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -29,6 +31,7 @@ import com.lagradost.cloudstream3.tracking.TrackingTitle;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
 import com.lagradost.cloudstream3.tracking.PlaybackCheckpoint;
 import com.lagradost.cloudstream3.tracking.PlaybackCoordinateProvider;
+import com.lagradost.cloudstream3.tracking.TrackingPhonePairing;
 import org.json.JSONObject;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -41,12 +44,13 @@ final class TraktTrackingProvider implements PlaybackCoordinateProvider, Catalog
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService login=Executors.newSingleThreadExecutor();
     private volatile boolean closed=false;
+    private volatile TrackingPhonePairing phonePairing;
     TraktTrackingProvider(Context context){session=new TraktSession(context);}
     @Override public String getId(){return "trakt";}
     @Override public String getName(){return "Trakt";}
     @Override public int getApiVersion(){return 1;}
     @Override public boolean isConnected(String profile){return !closed&&session.connected(profile);}
-    void close(){closed=true;login.shutdownNow();}
+    void close(){closed=true;TrackingPhonePairing pairing=phonePairing;if(pairing!=null)pairing.close();phonePairing=null;login.shutdownNow();}
     private void check(){if(closed)throw new IllegalStateException("Extension unloaded");}
     private synchronized String access(String profile)throws Exception {
         check();JSONObject token=session.load(profile);
@@ -129,33 +133,56 @@ final class TraktTrackingProvider implements PlaybackCoordinateProvider, Catalog
                     if(old!=null)login.execute(()->{try{api.auth("/oauth/revoke",client,new JSONObject().put("token",old.getString("access_token")).put("client_id",client)).success();}catch(Exception e){main.post(()->show(ctx,"Trakt","Disconnected locally. Revoke the app from your Trakt account settings if needed."));}});
                 }).setNegativeButton(android.R.string.cancel,null).show();return;
         }
+        if((ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION || ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)){
+            new AlertDialog.Builder(ctx).setTitle("Connect Trakt").setItems(new String[]{"Connect using phone (QR code)","Enter Client ID manually"},(d,w)->{if(w==0)phoneLogin(ctx,profile,changed);else manualLogin(ctx,profile,changed);}).setNegativeButton(android.R.string.cancel,null).show();
+        }else manualLogin(ctx,profile,changed);
+    }
+    private void manualLogin(Context ctx,String profile,Runnable changed){
+        if(!alive(ctx))return;
         LinearLayout form=new LinearLayout(ctx);form.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*ctx.getResources().getDisplayMetrics().density);form.setPadding(pad,pad,pad,pad);
         TextView info=new TextView(ctx);info.setText("Use an approved Trakt API Client ID for a public device-flow application. No client secret or password is required or accepted by this extension. CloudStream Next uses Trakt but is not endorsed or certified by Trakt.");form.addView(info);
         EditText client=new EditText(ctx);client.setSingleLine(true);client.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);client.setHint("Approved Client ID");client.setText(session.client(profile));form.addView(client);
-        new AlertDialog.Builder(ctx).setTitle("Connect Trakt").setView(form).setNegativeButton(android.R.string.cancel,null).setPositiveButton("Connect",(d,w)->{String id=client.getText().toString().trim();if(id.isEmpty()){show(ctx,"Trakt","An approved Client ID is required.");return;}deviceLogin(ctx,profile,id,changed);}).show();
+        new AlertDialog.Builder(ctx).setTitle("Connect Trakt").setView(form).setNegativeButton(android.R.string.cancel,null).setNeutralButton("Use phone (QR code)",(d,w)->phoneLogin(ctx,profile,changed)).setPositiveButton("Connect",(d,w)->{String id=client.getText().toString().trim();if(id.isEmpty()){show(ctx,"Trakt","An approved Client ID is required.");return;}deviceLogin(ctx,profile,id,changed,null);}).show();
     }
-    private void deviceLogin(Context ctx,String profile,String client,Runnable changed){
+    private void phoneLogin(Context ctx,String profile,Runnable changed){
+        if(!alive(ctx))return;
+        try{
+            if(phonePairing!=null)phonePairing.close();
+            phonePairing=TrackingPhonePairing.start(ctx,(pairing,id)->{if(alive(ctx)&&!pairing.isCancelled())deviceLogin(ctx,profile,id,changed,pairing);},pairing->{if(phonePairing==pairing)phonePairing=null;});
+        }catch(Exception|LinkageError e){manualLogin(ctx,profile,changed);}
+    }
+    private boolean loginCancelled(Context ctx,AtomicBoolean cancelled,TrackingPhonePairing pairing){
+        return cancelled.get()||!alive(ctx)||(pairing!=null&&pairing.isCancelled());
+    }
+    private void deviceLogin(Context ctx,String profile,String client,Runnable changed,TrackingPhonePairing pairing){
         AtomicBoolean cancelled=new AtomicBoolean(false);
-        AlertDialog prompt=new AlertDialog.Builder(ctx).setTitle("Connect Trakt").setMessage("Requesting a device code…").setNegativeButton(android.R.string.cancel,(d,w)->cancelled.set(true)).create();
-        prompt.setOnDismissListener(d->cancelled.set(true));prompt.show();
+        AlertDialog prompt=pairing==null?new AlertDialog.Builder(ctx).setTitle("Connect Trakt").setMessage("Requesting a device code…").setNegativeButton(android.R.string.cancel,(d,w)->cancelled.set(true)).create():null;
+        if(prompt!=null){prompt.setOnDismissListener(d->cancelled.set(true));prompt.show();}
         login.execute(()->{
             try {
+                if(loginCancelled(ctx,cancelled,pairing))return;
                 JSONObject device=api.auth("/oauth/device/code",client,new JSONObject().put("client_id",client)).success().object();
                 String code=device.getString("device_code"),user=device.getString("user_code"),url=device.getString("verification_url");
                 if(!url.startsWith("https://auth.trakt.tv/")&&!url.startsWith("https://trakt.tv/"))throw new IllegalStateException("Invalid verification URL");
                 long interval=Math.max(1000L,device.getLong("interval")*1000L),expires=SystemClock.elapsedRealtime()+device.getLong("expires_in")*1000L;
-                main.post(()->{if(!cancelled.get()&&alive(ctx))prompt.setMessage("Open on your phone or computer:\n"+url+"\n\nCode: "+user);});
-                while(!cancelled.get()&&!closed&&alive(ctx)&&SystemClock.elapsedRealtime()<expires){
-                    Thread.sleep(interval);if(cancelled.get()||closed||!alive(ctx)||SystemClock.elapsedRealtime()>=expires)break;
+                if(loginCancelled(ctx,cancelled,pairing))return;
+                if(pairing!=null)pairing.showActivation(user,url);
+                else main.post(()->{if(!loginCancelled(ctx,cancelled,null))prompt.setMessage("Open on your phone or computer:\n"+url+"\n\nCode: "+user);});
+                while(!loginCancelled(ctx,cancelled,pairing)&&SystemClock.elapsedRealtime()<expires){
+                    Thread.sleep(interval);if(loginCancelled(ctx,cancelled,pairing)||SystemClock.elapsedRealtime()>=expires)break;
                     // Public client flow only. Do not embed client_secret or try alternate keys/endpoints on rejection.
                     TraktApi.Reply reply=api.auth("/oauth/device/token",client,new JSONObject().put("code",code).put("client_id",client));
-                    if(reply.code==200){if(cancelled.get()||closed)return;session.save(profile,client,reply.object());main.post(()->{prompt.dismiss();changed.run();show(ctx,"Trakt","Account connected. Select Trakt in Tracking services to enable For you.");});return;}
+                    if(reply.code==200){if(loginCancelled(ctx,cancelled,pairing))return;session.save(profile,client,reply.object());main.post(()->{if(pairing!=null){pairing.close();if(phonePairing==pairing)phonePairing=null;}else prompt.dismiss();changed.run();show(ctx,"Trakt","Account connected. For You and Discover use Trakt when it is the selected tracking service.");});return;}
                     if(reply.code==429){interval=Math.max(interval+5000L,reply.retryAfter*1000L);continue;}
                     if(reply.code==400){String error="";try{error=reply.object().optString("error","");}catch(Exception ignored){}if(error.isEmpty()||error.equals("authorization_pending"))continue;}
                     throw new IllegalStateException("Device authorization unavailable");
                 }
-                if(!cancelled.get()&&!closed)main.post(()->{prompt.dismiss();show(ctx,"Trakt","Device code expired. Start again to connect.");});
-            } catch(Exception e){if(!cancelled.get()&&!closed)main.post(()->{prompt.dismiss();show(ctx,"Trakt","Authorization unavailable. Verify the app is approved for public-client device login. No credentials were sent to another service.");});}
+                if(!loginCancelled(ctx,cancelled,pairing))loginFailed(ctx,prompt,pairing,"Device code expired. Start again to connect.");
+            } catch(Exception e){if(!loginCancelled(ctx,cancelled,pairing))loginFailed(ctx,prompt,pairing,"Authorization unavailable. Verify the app is approved for public-client device login.");}
         });
+    }
+    private void loginFailed(Context ctx,AlertDialog prompt,TrackingPhonePairing pairing,String message){
+        if(pairing!=null)pairing.retry(message);
+        else main.post(()->{if(alive(ctx)){prompt.dismiss();show(ctx,"Trakt",message);}});
     }
 }

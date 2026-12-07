@@ -129,6 +129,13 @@ object SettingsFragmentScreen : Screen {
             )
         ),
         SettingsNavigation(
+            title = R.string.next_tracking_services,
+            navigation = R.id.action_navigation_global_to_navigation_settings_tracking,
+            screen = SettingsTrackingScreen,
+            icon = R.drawable.ic_baseline_people_24,
+            subtitle = persistentListOf(R.string.next_tracking_for_you, R.string.next_catalog_discover, R.string.next_tracking_default, R.string.next_tracking_playback_sync)
+        ),
+        SettingsNavigation(
             title = R.string.category_player,
             navigation = R.id.action_navigation_global_to_navigation_settings_player,
             screen = SettingsPlayerScreen,

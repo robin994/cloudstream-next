@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.actions.VideoClickActionHolder
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.ui.BasePreferenceFragmentCompat
+import com.lagradost.cloudstream3.ui.player.PlayerPipHelper.isPIPAllowedOnDevice
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityProfileDialog
 import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
@@ -54,6 +55,7 @@ class SettingsPlayer : BasePreferenceFragmentCompat() {
         )
 
         getPref(R.string.preview_seekbar_key)?.hideOn(TV)
+        getPref(R.string.pip_enabled_key)?.isVisible = requireContext().isPIPAllowedOnDevice()
         getPref(R.string.pref_category_android_tv_key)?.hideOn(PHONE)
 
         getPref(R.string.video_buffer_length_key)?.setOnPreferenceClickListener {

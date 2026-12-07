@@ -48,6 +48,14 @@ object TrackingRegistry {
         return getKey<String>(key) ?: java.util.UUID.randomUUID().toString().also { setKey(key, it) }
     }
     fun selection(profile: String): String? = getKey<String>("$profile/$KEY")?.takeIf { it.isNotBlank() }
+    fun connected(profile: String): List<TrackingProvider> {
+        val identity = identity(profile)
+        return providers.list().filter { runCatching { it.isConnected(identity) }.getOrDefault(false) }
+    }
+    /** Choose the first connected service only when the user has not configured a default. */
+    fun selectInitial(profile: String) {
+        if (getKey<String>("$profile/$KEY") == null) connected(profile).firstOrNull()?.let { select(profile, it.id) }
+    }
     fun select(profile: String, id: String?) {
         require(id == null || providers.get(id) != null)
         setKey("$profile/$KEY", id.orEmpty())

@@ -143,7 +143,6 @@ class CatalogPage(
         titleGroup.addView(label(24f, fg, true).apply { setText(when { libraryMode -> R.string.library; discover -> R.string.next_catalog_discover; else -> R.string.next_tracking_for_you }) })
         titleGroup.addView(sourceLabel)
         top.addView(titleGroup, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(button(R.string.next_tracking_services, manage))
         top.addView(button(R.string.next_catalog_refresh, refresh))
         if (libraryMode && openOtherLibraries != null) top.addView(button(R.string.next_library_other_services, openOtherLibraries))
         if (!embeddedPersonal) body.addView(top)

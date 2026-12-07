@@ -8,6 +8,7 @@ import android.app.RemoteAction
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Rational
@@ -18,13 +19,22 @@ import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
+import com.lagradost.cloudstream4.compose.DeviceLayout.Companion.isAutoTv
 import kotlin.math.roundToInt
 
 object PlayerPipHelper {
+    /** TV devices and the explicitly selected TV layout never enter PiP. */
+    fun Context.isPIPAllowedOnDevice(): Boolean = runCatching {
+        !isAutoTv(this) &&
+            (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) != Configuration.UI_MODE_TYPE_TELEVISION &&
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) &&
+            PreferenceManager.getDefaultSharedPreferences(this).getInt(getString(R.string.app_layout_key), -1) != 1
+    }.getOrDefault(false)
+
     /** Is pip (Player in Player) supported, and enabled? */
     fun Context.isPIPPossible() : Boolean {
         return try {
-            this.hasPIPEnabled() && this.hasPIPFeature()
+            this.isPIPAllowedOnDevice() && this.hasPIPEnabled() && this.hasPIPFeature()
         } catch (t : Throwable) {
             // While both hasPIPEnabled and hasPIPFeature should never throw, this catches it just in case
             logError(t)
@@ -107,6 +117,18 @@ object PlayerPipHelper {
         pipEnabled: Boolean,
         aspectRatio: Rational?
     ) {
+        if (activity != null && !activity.isPIPAllowedOnDevice()) {
+            CommonActivity.isPipDesired = false
+            // Clear any previously configured automatic entry on Android 12+.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                safe {
+                    activity.setPictureInPictureParams(
+                        PictureInPictureParams.Builder().setAutoEnterEnabled(false).build()
+                    )
+                }
+            }
+            return
+        }
         // Is it even desired to enter pip mode right now if we ignore all settings?
         // This does not check for isPIPPossible as that is deferred to later
         val isPipDesired = when (status) {

@@ -218,7 +218,11 @@ import kotlin.system.exitProcess
 
 class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCallback {
     private var nextTrackingUi: TrackingUi? = null
-    fun openTrackingServices() { nextTrackingUi?.manage() }
+    fun openTrackingServices() { navigate(R.id.action_navigation_global_to_navigation_settings_tracking) }
+    fun manageTrackingProvider(provider: com.lagradost.cloudstream3.tracking.TrackingProvider) {
+        nextTrackingUi?.manageProvider(provider)
+    }
+    fun importTrackingProvider() { nextTrackingUi?.importProvider() }
     fun openCatalogDetails(entry: CatalogEntry) {
         navigate(R.id.navigation_catalog_detail, CatalogDetailFragment.arguments(entry))
     }
@@ -616,6 +620,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             R.id.navigation_settings_providers,
             R.id.navigation_settings_general,
             R.id.navigation_settings_tv,
+            R.id.navigation_settings_tracking,
             R.id.navigation_settings_extensions,
             R.id.navigation_settings_plugins,
             R.id.navigation_test_providers,
@@ -694,6 +699,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     R.id.navigation_settings_providers,
                     R.id.navigation_settings_general,
                     R.id.navigation_settings_tv,
+                    R.id.navigation_settings_tracking,
                     R.id.navigation_settings_extensions,
                     R.id.navigation_settings_plugins,
                     R.id.navigation_test_providers
@@ -744,6 +750,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         super.onResume()
         binding?.nextTopBar?.setProfile(DataStoreHelper.getCurrentAccount())
         refreshLiveTvNavigation()
+        refreshTrackingNavigation()
         afterPluginsLoadedEvent += ::onAllPluginsLoaded
         setActivityInstance(this)
         try {
@@ -902,6 +909,23 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     controller.navigate(R.id.navigation_home, null, NavOptions.Builder().setLaunchSingleTop(true)
                         .setPopUpTo(controller.graph.findStartDestination().id, false).build())
                 }
+            }
+        }
+    }
+
+    private fun refreshTrackingNavigation() {
+        val header = binding?.nextTopBar ?: return
+        val profile = DataStoreHelper.currentAccount
+        TrackingRegistry.selectInitial(profile)
+        val active = TrackingRegistry.active(profile)
+        val discover = active is com.lagradost.cloudstream3.tracking.CatalogProvider
+        header.setTrackingAvailable(active != null, discover)
+        ViewModelProvider(this)[CatalogViewModel::class.java].updatePersonalAvailability(profile, active != null)
+        val controller = (supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment)?.navController ?: return
+        if (!discover && controller.currentDestination?.id == R.id.navigation_discover && !supportFragmentManager.isStateSaved) {
+            if (!controller.popBackStack(R.id.navigation_home, false)) {
+                controller.navigate(R.id.navigation_home, null, NavOptions.Builder().setLaunchSingleTop(true)
+                    .setPopUpTo(controller.graph.findStartDestination().id, false).build())
             }
         }
     }
@@ -1769,7 +1793,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         navController.addOnDestinationChangedListener { _: NavController, navDestination: NavDestination, bundle: Bundle? ->
             // Intercept search and add a query
             updateNavBar(navDestination)
-            binding?.nextTopBar?.post { refreshLiveTvNavigation() }
+            binding?.nextTopBar?.post { refreshLiveTvNavigation(); refreshTrackingNavigation() }
             if (navDestination.matchDestination(R.id.navigation_search) && !nextSearchQuery.isNullOrBlank()) {
                 bundle?.apply {
                     this.putString(SearchFragment.SEARCH_QUERY, nextSearchQuery)
@@ -1943,15 +1967,18 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 DataStoreHelper.selectedAccountNumberFlow.collect {
                     binding?.nextTopBar?.setProfile(DataStoreHelper.getCurrentAccount())
                     refreshLiveTvNavigation()
+                    refreshTrackingNavigation()
                 }
             }
+            lifecycleScope.launch { TrackingRegistry.providers.revision.collect { refreshTrackingNavigation() } }
+            refreshTrackingNavigation()
             observe(home.currentAccount) {
                 if (navController.currentDestination?.id == R.id.navigation_discover) catalogue.refresh(discover = true)
                 else if (navController.currentDestination?.id == R.id.navigation_home && catalogue.personal.value == true) catalogue.refresh()
             }
             onNavigate = { destination ->
                 if (destination == R.id.navigation_discover || destination == R.id.navigation_live_tv) {
-                    if (navController.currentDestination?.id != destination) {
+                    if ((destination != R.id.navigation_discover || TrackingRegistry.active(DataStoreHelper.currentAccount) is com.lagradost.cloudstream3.tracking.CatalogProvider) && navController.currentDestination?.id != destination) {
                         navController.navigate(destination, null, NavOptions.Builder().setLaunchSingleTop(true)
                             .setPopUpTo(navController.graph.findStartDestination().id, false, true).setRestoreState(true).build())
                     }
@@ -1975,10 +2002,8 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                         val action = host?.findViewById<View>(id)
                         if (action?.isVisible == true) menu.add(0, id, 0, label)
                     }
-                    menu.add(0, R.id.next_tracking_settings, 0, R.string.next_tracking_services)
                     setOnMenuItemClickListener { item ->
-                        if (item.itemId == R.id.next_tracking_settings) { tracking.manage(); true }
-                        else host?.findViewById<View>(item.itemId)?.performClick() == true
+                        host?.findViewById<View>(item.itemId)?.performClick() == true
                     }
                     if (menu.size() > 0) show()
                 }

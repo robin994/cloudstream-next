@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Button
 import androidx.recyclerview.widget.RecyclerView
+import androidx.navigation.fragment.NavHostFragment
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -96,6 +97,7 @@ class LiveTvGuideInstrumentedTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val header = NextNavigationBar(activity)
+                header.setTrackingAvailable(true, true)
                 val discover = header.findViewById<View>(R.id.next_nav_discover)
                 val tv = header.findViewById<View>(R.id.next_nav_tv)
                 val library = header.findViewById<View>(R.id.next_nav_library)
@@ -110,6 +112,25 @@ class LiveTvGuideInstrumentedTest {
                 assertEquals(View.GONE,tv.visibility)
                 assertEquals(library.id,discover.nextFocusRightId)
                 assertEquals(discover.id,library.nextFocusLeftId)
+            }
+        }
+    }
+
+    @Test fun tvSettingsBackReturnsToSettingsAndIsFocusable() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val host = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as NavHostFragment
+                host.navController.navigate(R.id.navigation_settings)
+                host.navController.navigate(R.id.action_navigation_global_to_navigation_settings_tv)
+                host.childFragmentManager.executePendingTransactions()
+                val view = requireNotNull(host.childFragmentManager.primaryNavigationFragment?.view)
+                val back = requireNotNull(view.findViewById<View>(R.id.next_tv_settings_back))
+                assertTrue(back.isFocusable)
+                assertTrue(back.isClickable)
+                val first = requireNotNull(view.findViewById<View>(back.nextFocusDownId))
+                assertEquals(back.id, first.nextFocusUpId)
+                assertTrue(back.performClick())
+                assertEquals(R.id.navigation_settings, host.navController.currentDestination?.id)
             }
         }
     }
