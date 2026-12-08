@@ -226,6 +226,20 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     fun openCatalogDetails(entry: CatalogEntry) {
         navigate(R.id.navigation_catalog_detail, CatalogDetailFragment.arguments(entry))
     }
+    fun playCatalogTitle(entry: CatalogEntry) {
+        val args = CatalogDetailFragment.arguments(entry).apply { putBoolean("autoCatalogPlay", true) }
+        navigate(R.id.navigation_catalog_detail, args)
+    }
+    /** A featured source item must start from the selected extension and its own episode order. */
+    fun openSourcePreview(response: com.lagradost.cloudstream3.LoadResponse, play: Boolean): Boolean {
+        val media = com.lagradost.cloudstream3.tracking.TrackingJournal.title(response) ?: return false
+        val args = CatalogDetailFragment.arguments(CatalogEntry(media,response.backgroundPosterUrl,response.plot,null,null)).apply {
+            putString("sourceApi",response.apiName); putString("sourceUrl",response.url)
+            putBoolean("autoResume",play)
+        }
+        navigate(R.id.navigation_catalog_detail,args)
+        return true
+    }
     fun openCloudResume(point: com.lagradost.cloudstream3.tracking.PlaybackCheckpoint) {
         val profile = DataStoreHelper.currentAccount
         val session = com.lagradost.cloudstream3.tracking.PlaybackSync.active(profile) ?: return
@@ -1956,10 +1970,31 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         binding?.nextTopBar?.apply {
             val home = ViewModelProvider(this@MainActivity)[HomeViewModel::class.java]
             val catalogue = ViewModelProvider(this@MainActivity)[CatalogViewModel::class.java]
+            onImmersiveChanged = { immersive ->
+                val host = binding?.navHostFragment
+                val params = host?.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+                if (host != null && params != null) {
+                    val top = if (immersive) 0 else -1
+                    val below = if (immersive) -1 else R.id.next_top_bar
+                    if (params.topToTop != top || params.topToBottom != below) {
+                        params.topToTop = top
+                        params.topToBottom = below
+                        host.layoutParams = params
+                    }
+                    translationZ = if (immersive) resources.displayMetrics.density * 4f else 0f
+                }
+            }
+            onImmersiveChanged(immersiveHome)
             val tracking = TrackingUi(this@MainActivity, ::openTrackingExtensionPicker) { title -> findCatalogTitle(title) }
             nextTrackingUi = tracking
-            onRecommendations = { catalogue.selectPersonal(true) }
-            onBrowseSources = { catalogue.selectPersonal(false) }
+            onRecommendations = {
+                catalogue.selectPersonal(true)
+                if (navController.currentDestination?.id != R.id.navigation_home) onNavigate(R.id.navigation_home)
+            }
+            onBrowseSources = {
+                catalogue.selectPersonal(false)
+                if (navController.currentDestination?.id != R.id.navigation_home) onNavigate(R.id.navigation_home)
+            }
             observe(catalogue.personal) { setPersonalHome(it) }
             // The profile selector can be a separate Activity. Observe the actual selected
             // profile independently of Home's asynchronous reload events.
@@ -2010,7 +2045,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             }
             onProfile = { showAccountSelectLinear() }
             onFilter = { filter -> home.setBrowseFilter(filter) }
-            observe(home.apiName) { setSource(this@MainActivity.getDisplayName(it), getApiFromNameNull(it)?.supportedTypes.orEmpty()) }
+            observe(home.apiName) { setSource(this@MainActivity.getDisplayName(it), home.repo?.api?.takeIf { api -> api.name == it }?.supportedTypes.orEmpty()) }
             observe(home.browseFilter) { setFilter(it) }
             observe(home.page) { result ->
                 setHomeEmpty(result is Resource.Success && result.value.values.all { it.list.list.isEmpty() })

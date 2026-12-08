@@ -65,6 +65,8 @@
     <string name="next_search_sources">Search sources</string>
     <string name="next_source_actions">Source actions</string>
     <string name="next_browse_all">All</string>
+    <item type="id" name="next_category_dropdown" />
+    <string name="next_categories">Categories</string>
     <string name="next_live">Live</string>
     <string name="next_audio_all">All audio</string>
     <string name="next_audio_dub">Dub</string>
@@ -142,6 +144,12 @@
     <string name="next_catalog_upcoming">Upcoming releases</string>
     <string name="next_catalog_popular">Popular</string>
     <string name="next_catalog_trending">Trending now</string>
+    <item type="id" name="next_hero_container" />
+    <item type="id" name="next_hero_title" />
+    <item type="id" name="next_hero_primary" />
+    <string name="next_hero_featured">FEATURED</string>
+    <string name="next_hero_resume">Continue watching</string>
+    <string name="next_hero_resume_episode">Continue episode %d</string>
     <string name="next_catalog_anticipated">Most anticipated</string>
     <string name="next_catalog_find">Find where to watch</string>
     <string name="next_catalog_save">Add to my list</string>
@@ -234,4 +242,6 @@
     <string name="next_cloud_percent">%1$d%% · Synced</string>
     <string name="next_cloud_remaining">%1$d%% · About %2$d min left · Synced</string>
     <string name="next_cloud_remove">Remove from Continue watching on linked devices</string>
+    <item type="id" name="next_open_settings_page" />
+    <string name="next_open_settings_page">Go to settings</string>
 </resources>

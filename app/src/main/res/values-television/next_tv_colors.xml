@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Default TV dark theme: same surfaces as the immersive Home. Explicit alternate themes keep their own colors. -->
+    <color name="primaryBlackBackground">#0A0D13</color>
+    <color name="primaryGrayBackground">#191E27</color>
+    <color name="boxItemBackground">#202631</color>
+    <color name="iconGrayBackground">#171C25</color>
+    <color name="colorSearch">#202631</color>
+    <color name="textColor">#F4F4F5</color>
+    <color name="grayTextColor">#B7BEC9</color>
+</resources>

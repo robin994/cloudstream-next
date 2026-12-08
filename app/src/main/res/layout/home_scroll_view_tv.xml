@@ -11,7 +11,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="matrix"
-        app:cropYCenterOffsetPct="0.20"
+        app:cropYCenterOffsetPct="0.50"
         tools:src="@drawable/example_poster" />
 
     <View
@@ -19,6 +19,6 @@
         android:layout_width="match_parent"
         android:layout_height="250dp"
         android:layout_gravity="bottom"
-        android:background="@drawable/background_shadow" />
+        android:visibility="gone" />
 
 </FrameLayout>

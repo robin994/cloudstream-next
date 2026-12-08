@@ -58,6 +58,7 @@ data class CatalogState(
     // Prepared on the worker before observers render this immutable snapshot.
     internal var projection: PersonalLibrary? = null
     internal var heroActions: Map<CatalogEntry, CatalogActionState> = emptyMap()
+    internal var heroResume: Map<CatalogEntry, CatalogCard> = emptyMap()
 }
 
 internal data class CatalogActionState(val saved: Boolean, val reminder: Boolean) {
@@ -128,9 +129,15 @@ class CatalogViewModel : ViewModel() {
         viewModelScope.launch { PersonalLibraryChanges.revision.collect { refreshLocal() } }
         viewModelScope.launch {
             for (next in projectionRequests) {
-                val (projection, actions) = try {
+                val (projection, actions, resume) = try {
                     withContext(Dispatchers.IO) {
-                        PersonalLibrary(next) to CatalogActionState.read(next.profile, next.sections[CatalogSection.TRENDING].orEmpty().take(10))
+                        val library = PersonalLibrary(next)
+                        val featured = next.sections[CatalogSection.TRENDING].orEmpty().take(10)
+                        val resumeIndex = CatalogIdentityIndex<CatalogCard>().apply {
+                            library.resume.forEach { card -> card.media(next.profile)?.let { add(it, card) } }
+                        }
+                        val resume = featured.mapNotNull { item -> resumeIndex.find(item.media)?.let { item to it } }.toMap()
+                        Triple(library, CatalogActionState.read(next.profile, featured), resume)
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -140,6 +147,7 @@ class CatalogViewModel : ViewModel() {
                 if (_state.value === next && DataStoreHelper.currentAccount == next.profile) {
                     next.projection = projection
                     next.heroActions = actions
+                    next.heroResume = resume
                     _renderState.value = next
                     recoverListArtwork(next.profile, projection.mine)
                 }

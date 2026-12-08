@@ -27,9 +27,10 @@ class TrackingAvailabilityInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
             val header = NextNavigationBar(ContextThemeWrapper(instrumentation.targetContext, R.style.AppTheme))
-            val personal = header.findViewById<View>(R.id.next_recommendations)
             val discover = header.findViewById<View>(R.id.next_nav_discover)
             val sources = header.findViewById<View>(R.id.next_browse_sources)
+            val home = header.findViewById<View>(R.id.next_nav_home)
+            val personal = if (home.parent === sources.parent) home else header.findViewById<View>(R.id.next_recommendations)
             val library = header.findViewById<View>(R.id.next_nav_library)
             assertEquals(View.GONE, personal.visibility)
             assertEquals(View.GONE, discover.visibility)

@@ -14,9 +14,9 @@ Next is currently in **alpha**. Expect occasional bugs and incomplete features. 
 
 ## Screenshots
 
-Actual screenshots from the Android TV alpha, with the Italian interface and optional Trakt integration enabled. Artwork, recommendations and guide data depend on the configured services and extensions.
+Actual screenshots from an earlier Android TV alpha, with the Italian interface and optional Trakt integration enabled. Artwork, recommendations and guide data depend on the configured services and extensions.
 
-### For You — personalized home
+### Home — personalized catalog
 
 ![CloudStream Next personalized home with Trakt recommendations](docs/screenshots/home-trakt.jpg)
 
@@ -69,11 +69,13 @@ See the [latest release notes](https://github.com/robin994/cloudstream-next/rele
 
 ### 1. Set up your profile and sources
 
-- Create a local profile on first launch. Switch profiles using the avatar in the top navigation bar; each profile has its own lists, history, source preferences and tracking connection.
-- Open **Settings > Extensions** to add a trusted extension repository and install compatible sources. Next does not provide any streaming sources or subscriptions itself.
-- Open **Home > Sources**, use the source selector in the top bar and browse the categories provided by that extension. Search and Library work without a tracking account.
+On TV, press the settings gear, then **Go to settings** to open the full settings page. In this guide, **Settings** refers to that page.
 
-### 2. Connect Trakt and enable For You
+- Create a local profile on first launch. Switch profiles using the avatar in the top navigation bar; each profile has its own lists, history, source preferences and tracking connection.
+- Open **Settings gear > Go to settings > Extensions** to add a trusted extension repository and install compatible sources. Next does not provide any streaming sources or subscriptions itself.
+- On TV, open **Sources** directly from the top navigation. Press the settings gear to choose a source, filter its categories or open source actions. Results appear progressively as sections finish loading; the featured banner loads independently. Search and Library work without a tracking account. Mobile layouts may use the previous navigation.
+
+### 2. Connect Trakt and enable Home
 
 Trakt is bundled in Next. No extra tracking extension is needed. The service is optional; a Trakt account and an approved API application are required for its catalog and account features.
 
@@ -81,7 +83,7 @@ Trakt is bundled in Next. No extra tracking extension is needed. The service is 
 2. On TV, choose **Connect using phone (QR code)**. Connect the phone and TV to the same trusted local network, scan the QR code, and keep the setup dialog open on the TV.
 3. Follow the four-step browser wizard: register or sign in on Trakt, create an authorized personal API app in the official [Trakt developer portal](https://developer.trakt.tv/apps), and paste its public **Client ID**. The wizard explains the required account verification and app configuration. If you already have an approved Client ID, skip directly to step 3. Never enter your password or Client Secret into the local wizard.
 4. Generate the temporary activation code. Use **Copy code and open Trakt**, or copy it manually if your browser blocks clipboard access. Paste the code into the official Trakt activation page and authorize the connection. The TV detects successful authorization automatically.
-5. In **Settings > Tracking services**, select the connected account as the **Default tracking service**. The first successfully connected service is selected automatically when appropriate. For You appears only when a default service is connected; Discover also requires catalog support. You can change or disable the default later.
+5. In **Settings > Tracking services**, select the connected account as the **Default tracking service**. The first successfully connected service is selected automatically when appropriate. The personalized Home tab appears on TV only when a default service is connected; Discover also requires catalog support. You can change or disable the default later.
 
 If QR setup is unavailable, choose manual entry on the TV. If the Trakt API rejects authorization, check your application approval and the official developer instructions. The wizard cannot grant API access or bypass service restrictions.
 
@@ -91,8 +93,8 @@ Catalog titles and descriptions follow the app language (or the device language 
 
 | Area | How to use it |
 | --- | --- |
-| For You | Personalized shelves, trending banner, upcoming releases, My List and Continue Watching from the connected default catalog and local profile. |
-| Sources | Browse an installed video extension directly. Available categories depend on the extension. |
+| Home | Personalized shelves, trending banner, upcoming releases, My List and Continue Watching from the connected default catalog and local profile. |
+| Sources | Browse an installed video extension directly. Use the settings gear for source selection, categories, supported anime audio filters and source actions. |
 | Discover | Browse trending, popular and upcoming catalog titles by media type. A catalog result is not a guarantee of playback availability. |
 | Search | Enter a title and open the search filter to select media types and source extensions. Settings > UI > Group duplicate results combines matching titles; turn it off to see separate source sections. |
 | Library | Access local watch history, favorites, My List and watch status categories, with supported remote collections when connected. |
@@ -114,7 +116,7 @@ The EPG only displays reliable channel matches. Use the back arrow in TV setting
 
 ### 6. Troubleshooting
 
-- Missing For You or Discover: check that a compatible tracking service is connected and selected as the default for this profile.
+- Missing personalized Home or Discover: check that a compatible tracking service is connected and selected as the default for this profile.
 - Empty TV tab or missing programme information: check the preferred TV extension, country and guide configuration.
 - QR page not reachable: check that both devices share a trusted local network without client isolation; otherwise use manual entry. Android emulators may require local port forwarding for development tests.
 - Unexpected search results: review the selected media types and sources, and try disabling duplicate grouping. Some extensions supply incomplete or incorrect metadata.
@@ -124,9 +126,11 @@ The EPG only displays reliable channel matches. Use the back arrow in TV setting
 
 ### Redesigned interface
 
-- Streaming-style home screen with a cinematic trending carousel and personalized shelves.
+- Full-bleed featured banners on Home and Sources, with localized titles, playback actions and carousel indicators. Banner text stays below the navigation bar.
+- Contextual settings dropdown on TV, with source selection, category filters, source actions and a shortcut to the full settings page.
+- Progressive source loading with bounded concurrent requests, independent carousel loading, and cancellation of obsolete requests. Sequential extensions retain their required request order.
 - Top navigation designed for TV remotes, with adaptive layouts for touch devices.
-- Separate For You, Sources, Discover, Search and Library experiences.
+- Separate Home, Sources, Discover, Search and Library experiences on TV, with a consistent minimal navigation bar.
 - Modern title details, artwork, trailers where available, and quick playback actions.
 - Named local profiles with individual preferences, avatars, watch history and tracking accounts.
 

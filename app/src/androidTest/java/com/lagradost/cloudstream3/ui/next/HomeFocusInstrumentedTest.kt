@@ -41,8 +41,10 @@ class HomeFocusInstrumentedTest {
                     fun layout() { root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY)); root.layout(0,0,w,h) }
                     layout()
                     val home = header.findViewById<View>(R.id.next_nav_home)
-                    val lower = header.findViewById<View>(R.id.next_browse_sources).apply { isFocusableInTouchMode=true }
-                    assertEquals(lower.id, home.nextFocusDownId)
+                    val sources = header.findViewById<View>(R.id.next_browse_sources)
+                    val split = sources.parent === home.parent
+                    val lower = sources.apply { isFocusableInTouchMode=true }
+                    assertEquals(if(split) View.NO_ID else lower.id, (if(split) sources else home).nextFocusDownId)
                     assertTrue(lower.requestFocus())
                     assertTrue(header.handleHomeContentDown(lower,host)); assertTrue(banner.hasFocus())
                     banner.visibility=View.GONE; artwork.visibility=View.GONE; layout(); assertTrue(lower.requestFocus())
@@ -95,7 +97,8 @@ class HomeFocusInstrumentedTest {
                 try {
                     val w=activity.window.decorView.width;val h=activity.window.decorView.height
                     root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));root.layout(0,0,w,h)
-                    val lower=nav.findViewById<View>(R.id.next_browse_sources).apply { isFocusableInTouchMode=true }
+                    val sources=nav.findViewById<View>(R.id.next_browse_sources)
+                    val lower=sources.apply { isFocusableInTouchMode=true }
                     assertTrue(banner.requestFocus())
                     assertTrue(nav.handleHomeContentDown(banner,root))
                     val focus=root.findFocus()

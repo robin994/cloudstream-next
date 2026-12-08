@@ -5,7 +5,6 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.lagradost.cloudstream3.APIHolder.apis
 import com.lagradost.cloudstream3.APIHolder.getApiFromNameNull
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.context
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
@@ -16,10 +15,7 @@ import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.SearchResponse
-import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.mvvm.Resource
-import com.lagradost.cloudstream3.mvvm.debugAssert
-import com.lagradost.cloudstream3.mvvm.debugWarning
 import com.lagradost.cloudstream3.mvvm.launchSafe
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.plugins.PluginManager
@@ -56,8 +52,13 @@ import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.channels.Channel
 import java.util.EnumSet
-import java.util.concurrent.CopyOnWriteArrayList
 
 class HomeViewModel : ViewModel() {
     companion object {
@@ -145,11 +146,13 @@ class HomeViewModel : ViewModel() {
     private val _randomItems = MutableLiveData<List<SearchResponse>?>(null)
     val randomItems: LiveData<List<SearchResponse>?> = _randomItems
 
-    private var currentShuffledList: List<SearchResponse> = listOf()
-
-    private fun autoloadRepo(): APIRepository {
-        return APIRepository(apis.withLock { apis.first { it.hasMainPage } })
-    }
+    private val previewCandidates = linkedMapOf<String, SearchResponse>()
+    private var generation = 0L
+    private var selectedProfile: String? = null
+    private val sectionIndices = mutableMapOf<String,Int>()
+    private var previewRequests = Channel<Unit>(Channel.CONFLATED)
+    private var previewLimit = 3
+    private var sectionsFinished = false
 
     private val _availableWatchStatusTypes =
         MutableLiveData<Pair<Set<WatchType>, Set<WatchType>>>()
@@ -160,7 +163,7 @@ class HomeViewModel : ViewModel() {
 
     private val _resumeWatching = MutableLiveData<List<SearchResponse>>()
     private val _preview = MutableLiveData<Resource<Pair<Boolean, List<LoadResponse>>>>()
-    private val previewResponses = CopyOnWriteArrayList<LoadResponse>()
+    private val previewResponses = mutableListOf<LoadResponse>()
     private val previewResponsesAdded = mutableSetOf<String>()
 
     val resumeWatching: LiveData<List<SearchResponse>> = _resumeWatching
@@ -225,213 +228,182 @@ class HomeViewModel : ViewModel() {
     }
 
     private var onGoingLoad: Job? = null
+    private var addJob: Job? = null
     private var isCurrentlyLoadingName: String? = null
+    private var lookupGeneration = 0L
+    private var lookupPending: Pair<String?,String>? = null
     private fun loadAndCancel(api: MainAPI) {
-        //println("loaded ${api.name}")
         onGoingLoad?.cancel()
+        addJob?.cancel()
+        previewRequests.close()
+        previewRequests = Channel(Channel.CONFLATED)
+        generation++
         val nextFilter = if (repo?.name != api.name) BrowseFilter(BrowseCategory.defaultFor(api.supportedTypes))
             else catalogueFilter.forSource(api.supportedTypes)
         catalogueFilter = nextFilter
-        _browseFilter.postValue(nextFilter)
+        _browseFilter.value = nextFilter
+        val repository = APIRepository(api)
+        repo = repository
+        selectedProfile = DataStoreHelper.currentAccount
         isCurrentlyLoadingName = api.name
-        onGoingLoad = load(api)
+        expandable.clear(); sectionIndices.clear(); lock.clear()
+        previewResponses.clear(); previewResponsesAdded.clear(); previewCandidates.clear()
+        previewLimit = 3; sectionsFinished = false
+        _apiName.value = api.name
+        _randomItems.value = emptyList()
+        _page.value = Resource.Loading()
+        _preview.value = Resource.Loading()
+        val session = generation
+        val profile = selectedProfile
+        onGoingLoad = viewModelScope.launch { load(repository,nextFilter,session,profile) }
     }
 
-    data class ExpandableHomepageList(
-        var list: HomePageList,
-        var currentPage: Int,
-        var hasNext: Boolean,
-    )
+    data class ExpandableHomepageList(var list: HomePageList, var currentPage: Int, var hasNext: Boolean)
 
-    private val expandable: MutableMap<String, ExpandableHomepageList> = mutableMapOf()
-    private val _page =
-        MutableLiveData<Resource<Map<String, ExpandableHomepageList>>>(Resource.Loading())
+    // All mutable state belongs to Main; every emitted map/list is an independent snapshot.
+    private val expandable = linkedMapOf<String, ExpandableHomepageList>()
+    private val _page = MutableLiveData<Resource<Map<String, ExpandableHomepageList>>>(Resource.Loading())
     val page: LiveData<Resource<Map<String, ExpandableHomepageList>>> = _page
+    private val lock = mutableSetOf<String>()
+    private fun current(session: Long, profile: String?) = generation == session && profile == DataStoreHelper.currentAccount
+    private fun publishPage() {
+        _page.value = Resource.Success(expandable.mapValues { (_, row) -> row.copy(list = row.list.copy(list = row.list.list.toList())) })
+    }
 
-    val lock: MutableSet<String> = mutableSetOf()
-
-    suspend fun expandAndReturn(name: String): ExpandableHomepageList? {
-        if (lock.contains(name)) return null
-        lock += name
-
-        repo?.apply {
-            waitForHomeDelay()
-
-            expandable[name]?.let { current ->
-                debugAssert({ !current.hasNext }) {
-                    "Expand called when not needed"
-                }
-
-                val nextPage = current.currentPage + 1
-                val next = getMainPage(nextPage, mainPage.indexOfFirst { it.name == name })
-                if (next is Resource.Success) {
-                    next.value.filterNotNull().forEach { main ->
-                        main.items.forEach { newList ->
-                            val key = newList.name
-                            expandable[key]?.apply {
-                                hasNext = main.hasNext
-                                currentPage = nextPage
-
-                                debugWarning({ newList.list.any { outer -> this.list.list.any { it.url == outer.url } } }) {
-                                    "Expanded contained an item that was previously already in the list\n${list.name} = ${this.list.list}\n${newList.name} = ${newList.list}"
-                                }
-
-                                this.list.list += catalogueFilter.apply(context?.filterSearchResultByFilmQuality(newList.list) ?: newList.list)
-                                this.list.list.distinctBy { it.url } // just to be sure we are not adding the same shit for some reason
-                            } ?: debugWarning {
-                                "Expanded an item not in main load named $key, current list is ${expandable.keys}"
-                            }
-                        }
-                    }
-                } else {
-                    current.hasNext = false
-                }
+    suspend fun expandAndReturn(name: String): ExpandableHomepageList? = withContext(Dispatchers.Main.immediate) {
+        val repository = repo ?: return@withContext null
+        val session = generation
+        val profile = selectedProfile
+        val existing = expandable[name] ?: return@withContext null
+        if (!existing.hasNext || !lock.add(name)) return@withContext existing.copy(list=existing.list.copy(list=existing.list.list.toList()))
+        val index = sectionIndices[name] ?: repository.mainPage.indexOfFirst { it.name == name }
+        val filter = catalogueFilter
+        val nextPage = existing.currentPage + 1
+        try {
+            // Avoid overlapping pagination with the first-page requests of a sequential provider.
+            if (!sectionsFinished && repository.api.sequentialMainPage || index < 0) return@withContext existing.copy(list=existing.list.copy(list=existing.list.list.toList()))
+            val result = withContext(Dispatchers.IO) {
+                repository.waitForHomeDelay()
+                repository.getMainPage(nextPage,index)
             }
-            _page.postValue(Resource.Success(expandable))
-        }
-
-        lock -= name
-
-        return expandable[name]
-    }
-
-    // this is soo over engineered, but idk how I can make it clean without making the main api harder to use :pensive:
-    fun expand(name: String) = viewModelScope.launchSafe {
-        expandAndReturn(name)
-    }
-
-    // returns the amount of items added and modifies current
-    private suspend fun updatePreviewResponses(
-        current: MutableList<LoadResponse>,
-        alreadyAdded: MutableSet<String>,
-        shuffledList: List<SearchResponse>,
-        size: Int
-    ): Int {
-        var count = 0
-
-        val addItems = arrayListOf<SearchResponse>()
-        for (searchResponse in shuffledList) {
-            if (!alreadyAdded.contains(searchResponse.url)) {
-                addItems.add(searchResponse)
-                previewResponsesAdded.add(searchResponse.url)
-                if (++count >= size) {
-                    break
+            currentCoroutineContext().ensureActive()
+            if (!current(session,profile)) return@withContext null
+            when (result) {
+                is Resource.Success -> {
+                    val rows = withContext(Dispatchers.Default) { result.value.filterNotNull().flatMap { response ->
+                        response.items.map { row -> row.copy(list=filter.apply(context?.filterSearchResultByFilmQuality(row.list) ?: row.list)) to response.hasNext }
+                    } }
+                    if (!current(session,profile)) return@withContext null
+                    rows.forEach { (row,hasNext) -> expandable[row.name]?.let { previous ->
+                        expandable[row.name] = ExpandableHomepageList(previous.list.copy(list=(previous.list.list+row.list).distinctBy { it.url }),nextPage,hasNext)
+                    } }
+                    if (rows.none { it.first.name == name }) expandable[name] = existing.copy(hasNext=false)
                 }
+                is Resource.Failure -> Unit // A transient failure must remain retryable.
+                else -> Unit
             }
-        }
-
-        val add = addItems.amap { searchResponse ->
-            repo?.load(searchResponse.url)
-        }.mapNotNull { if (it != null && it is Resource.Success) it.value else null }
-        current.addAll(add)
-        return add.size
+            publishPage()
+            expandable[name]?.let { it.copy(list=it.list.copy(list=it.list.list.toList())) }
+        } finally { if (current(session,profile)) lock.remove(name) }
     }
 
-    private var addJob: Job? = null
+    fun expand(name: String) = viewModelScope.launchSafe { expandAndReturn(name) }
+
+    private fun publishPreview() {
+        if (previewResponses.isNotEmpty()) {
+            val more = previewResponses.size < 10 && (!sectionsFinished || previewCandidates.keys.any { it !in previewResponsesAdded })
+            val next = Resource.Success(more to previewResponses.toList())
+            if (_preview.value != next) _preview.value = next
+        } else if (sectionsFinished && previewCandidates.keys.all { it in previewResponsesAdded }) {
+            val next = Resource.Failure(false,"No homepage responses")
+            if (_preview.value != next) _preview.value = next
+        }
+    }
+
     fun loadMoreHomeScrollResponses() {
-        addJob = ioSafe {
-            updatePreviewResponses(previewResponses, previewResponsesAdded, currentShuffledList, 1)
-            _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses))
-        }
+        if (previewResponses.size >= 10) return
+        previewLimit = (maxOf(previewLimit,previewResponses.size+1)).coerceAtMost(10)
+        previewRequests.trySend(Unit)
     }
 
-    private fun load(api: MainAPI): Job = ioSafe {
-        repo = //if (api != null) {
-            APIRepository(api)
-        //} else {
-        //    autoloadRepo()
-        //}
-
-        _apiName.postValue(repo?.name)
-        _randomItems.postValue(listOf())
-
-        if (repo?.hasMainPage != true) {
-            _page.postValue(Resource.Success(emptyMap()))
-            _preview.postValue(Resource.Failure(false, "No homepage"))
-            return@ioSafe
+    private suspend fun load(repository: APIRepository, filter: BrowseFilter, session: Long, profile: String?) {
+        if (!repository.hasMainPage || repository.mainPage.isEmpty()) {
+            sectionsFinished = true
+            publishPage(); _preview.value = Resource.Failure(false,"No homepage")
+            if (current(session,profile)) isCurrentlyLoadingName = null
+            return
         }
-
-
-        _page.postValue(Resource.Loading())
-        _preview.postValue(Resource.Loading())
-        // cancel the current preview expand as that is no longer relevant
-        addJob?.cancel()
-
-        when (val data = repo?.getMainPage(1, null)) {
-            is Resource.Success -> {
-                try {
-                    expandable.clear()
-                    data.value.forEach { home ->
-                        home?.items?.forEach { list ->
-                            val qualityList = context?.filterHomePageListByFilmQuality(list) ?: list
-                            val filteredList = qualityList.copy(list = catalogueFilter.apply(qualityList.list))
-                            expandable[list.name] =
-                                ExpandableHomepageList(
-                                    filteredList.copy(
-                                        list = CopyOnWriteArrayList(
-                                            filteredList.list
-                                        )
-                                    ), 1, home.hasNext
-                                )
+        val signal = previewRequests
+        // A single independent preview worker consumes candidates as soon as the first shelf arrives.
+        // Details never gate publication of the shelves. Sequential providers keep all initial
+        // homepage requests serialized and defer details until these complete.
+        addJob = viewModelScope.launch {
+            for (ignored in signal) {
+                while (current(session,profile) && previewResponses.size < previewLimit &&
+                    (!repository.api.sequentialMainPage || sectionsFinished)) {
+                    val candidate = previewCandidates.entries.firstOrNull { it.key !in previewResponsesAdded } ?: break
+                    previewResponsesAdded.add(candidate.key)
+                    val response = withContext(Dispatchers.IO) { repository.load(candidate.value.url) }
+                    currentCoroutineContext().ensureActive()
+                    if (!current(session,profile)) return@launch
+                    if (response is Resource.Success) previewResponses.add(response.value)
+                    publishPreview()
+                }
+                if (current(session,profile)) publishPreview()
+            }
+        }
+        var failure: Resource.Failure? = null
+        var successful = false
+        try {
+            progressiveHomeRequests(repository.mainPage.size,repository.api.sequentialMainPage,repository.api.sequentialMainPageDelay) { index ->
+                // The selected repository and filter are captured; no mutable global repo lookup.
+                val result = repository.getMainPage(1,index)
+                val rows = if (result is Resource.Success) result.value.filterNotNull().flatMap { response ->
+                    response.items.map { row ->
+                        val quality = context?.filterHomePageListByFilmQuality(row) ?: row
+                        ExpandableHomepageList(quality.copy(list=filter.apply(quality.list).toList()),1,response.hasNext)
+                    }
+                } else emptyList()
+                result to rows
+            }.collect { (index, pair) ->
+                if (!current(session,profile)) return@collect
+                val (result,rows) = pair
+                when (result) {
+                    is Resource.Success -> {
+                        successful = true
+                        rows.forEach { row ->
+                            if (row.list.list.isEmpty()) return@forEach
+                            val previous=expandable[row.list.name]
+                            sectionIndices.putIfAbsent(row.list.name,index)
+                            expandable[row.list.name] = if (previous == null) row else previous.copy(list=previous.list.copy(list=(previous.list.list+row.list.list).distinctBy { it.url }),hasNext=previous.hasNext || row.hasNext)
+                            row.list.list.forEach { item -> previewCandidates.putIfAbsent(item.url,item) }
+                        }
+                        if (expandable.isNotEmpty()) {
+                            publishPage()
+                            _randomItems.value = previewCandidates.values.toList()
+                            signal.trySend(Unit)
                         }
                     }
-
-                    val items = expandable.values.map { it.list }
-
-
-                    previewResponses.clear()
-                    previewResponsesAdded.clear()
-
-                    //val home = data.value
-                    if (items.isNotEmpty()) {
-                        val currentList =
-                            items.shuffled().filter { it.list.isNotEmpty() }
-                                .flatMap { it.list }
-                                .distinctBy { it.url }.toList()
-
-                        if (currentList.isNotEmpty()) {
-                            val randomItems =
-                                context?.filterSearchResultByFilmQuality(currentList.shuffled())
-                                    ?: currentList.shuffled()
-
-                            updatePreviewResponses(
-                                previewResponses,
-                                previewResponsesAdded,
-                                randomItems,
-                                3
-                            )
-
-                            _randomItems.postValue(randomItems)
-                            currentShuffledList = randomItems
-                        }
-                    }
-                    if (previewResponses.isEmpty()) {
-                        _preview.postValue(
-                            Resource.Failure(
-                                false,
-                                "No homepage responses"
-                            )
-                        )
-                    } else {
-                        _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses))
-                    }
-                    _page.postValue(Resource.Success(expandable))
-                } catch (e: Exception) {
-                    _randomItems.postValue(emptyList())
-                    logError(e)
+                    is Resource.Failure -> failure = result
+                    else -> Unit
                 }
             }
-
-            is Resource.Failure -> {
-                @Suppress("UNNECESSARY_NOT_NULL_ASSERTION")
-                _page.postValue(data!!)
-                @Suppress("UNNECESSARY_NOT_NULL_ASSERTION")
-                _preview.postValue(data!!)
+            if (!current(session,profile)) return
+            sectionsFinished = true
+            if (expandable.isEmpty()) {
+                _page.value = if (!successful && failure != null) failure!! else Resource.Success(emptyMap())
             }
-
-            else -> Unit
-        }
-        isCurrentlyLoadingName = null
+            signal.trySend(Unit)
+            publishPreview()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            logError(e)
+            if (current(session,profile)) {
+                sectionsFinished = true
+                if (expandable.isEmpty()) _page.value = Resource.Failure(false,"Unable to load source")
+                signal.trySend(Unit); publishPreview()
+            }
+        } finally { if (current(session,profile)) isCurrentlyLoadingName = null }
     }
 
     fun click(callback: SearchClickCallback) {
@@ -517,55 +489,36 @@ class HomeViewModel : ViewModel() {
     }
 
     // only save the key if it is from UI, as we don't want internal functions changing the setting
-    fun loadAndCancel(
-        preferredApiName: String?,
-        forceReload: Boolean = true,
-        fromUI: Boolean = false
-    ) =
-        ioSafe {
-            //println("trying to load $preferredApiName")
-            // Since plugins are loaded in stages this function can get called multiple times.
-            // The issue with this is that the homepage may be fetched multiple times while the first request is loading
-            // api?.let { expandable[it.name]?.list?.list?.isNotEmpty() } == true
-            val currentPage = page.value
-
-            // if we don't need to reload and we have a valid homepage or currently loading the same thing then return
-            val currentLoading = isCurrentlyLoadingName
-            if (!forceReload && (currentPage is Resource.Success && currentPage.value.isNotEmpty() || (currentLoading != null && currentLoading == preferredApiName))) {
-                return@ioSafe
-            }
-
-            val api = getApiFromNameNull(preferredApiName)
-            if (preferredApiName == noneApi.name) {
-                // just set to random
-                if (fromUI) DataStoreHelper.currentHomePage = noneApi.name
-                loadAndCancel(noneApi)
-            } else if (preferredApiName == randomApi.name) {
-                // randomize the api, if none exist like if not loaded or not installed
-                // then use nothing
-                val validAPIs = context?.filterProviderByPreferredMedia()
-                if (validAPIs.isNullOrEmpty()) {
-                    loadAndCancel(noneApi)
-                } else {
-                    val apiRandom = validAPIs.random()
-                    loadAndCancel(apiRandom)
-                    if (fromUI) DataStoreHelper.currentHomePage = apiRandom.name
+    fun loadAndCancel(preferredApiName: String?, forceReload: Boolean = true, fromUI: Boolean = false) =
+        viewModelScope.launch {
+            val profile = DataStoreHelper.currentAccount
+            val pending = preferredApiName to profile
+            if (!forceReload && (lookupPending == pending || (selectedProfile == profile && repo?.name == preferredApiName && (page.value is Resource.Success || isCurrentlyLoadingName == preferredApiName)))) return@launch
+            val request = ++lookupGeneration
+            lookupPending = pending
+            try {
+                val api = withContext(Dispatchers.IO) {
+                    when (preferredApiName) {
+                        noneApi.name -> noneApi
+                        randomApi.name -> context?.filterProviderByPreferredMedia()?.randomOrNull() ?: noneApi
+                        else -> getApiFromNameNull(preferredApiName) ?: if (PluginManager.loadedOnlinePlugins || PluginManager.isSafeMode()) noneApi else null
+                    }
                 }
-            } else if (api == null) {
-                // API is not found aka not loaded or removed, post the loading
-                // progress if waiting for plugins, otherwise nothing
-                if (PluginManager.loadedOnlinePlugins || PluginManager.isSafeMode()) {
-                    loadAndCancel(noneApi)
-                } else {
-                    _page.postValue(Resource.Loading())
-                    if (preferredApiName != null)
-                        _apiName.postValue(preferredApiName)
+                if (request != lookupGeneration || profile != DataStoreHelper.currentAccount) return@launch
+                if (api == null) {
+                    onGoingLoad?.cancel(); addJob?.cancel(); generation++; previewRequests.close()
+                    repo = null; isCurrentlyLoadingName = null
+                    _page.value = Resource.Loading(); _preview.value = Resource.Loading()
+                    if (preferredApiName != null) _apiName.value = preferredApiName
+                    return@launch
                 }
-            } else {
-                // if the api is found, then set it to it and save key
-                if (fromUI) DataStoreHelper.currentHomePage = api.name
+                if (fromUI && (api !== noneApi || preferredApiName == noneApi.name)) {
+                    withContext(Dispatchers.IO) { if (profile == DataStoreHelper.currentAccount) DataStoreHelper.currentHomePage = api.name }
+                    if (request != lookupGeneration || profile != DataStoreHelper.currentAccount) return@launch
+                }
+                if (!forceReload && selectedProfile == profile && repo?.api === api && (page.value is Resource.Success || isCurrentlyLoadingName == api.name)) return@launch
                 loadAndCancel(api)
-            }
-            reloadAccount()
+                reloadAccount()
+            } finally { if (request == lookupGeneration) lookupPending = null }
         }
 }

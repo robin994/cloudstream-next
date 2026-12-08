@@ -663,7 +663,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         if (isLayout(PHONE)) {
             return
         }
-        val (name, data) = page.entries.firstOrNull() ?: return
+        val (name, data) = page.entries.firstOrNull { it.value.list.list.isNotEmpty() } ?: return
         // Modifying homepage is an expensive operation, and therefore we avoid it at all cost
         if (name == lastSavedHomepage) {
             return
@@ -708,15 +708,18 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             openLocal = { card, resume ->
                 if ((activity as? MainActivity)?.openSourceDetails(card, resume) != true) handleSearchClickCallback(SearchClickCallback(if (resume) SEARCH_ACTION_PLAY_FILE else SEARCH_ACTION_LOAD, cataloguePage ?: binding.root, -1, card))
             },
-            changed = { catalogue.refreshLocal() }, embeddedPersonal = embedded, openCloudResume = { (activity as? MainActivity)?.openCloudResume(it) })
+            changed = { catalogue.refreshLocal() }, embeddedPersonal = embedded, openCloudResume = { (activity as? MainActivity)?.openCloudResume(it) },
+            playFeatured = { (activity as? MainActivity)?.playCatalogTitle(it) })
         val personalPage = personalContent(requireContext(), false)
         cataloguePage = personalPage
         root.addView(personalPage, FrameLayout.LayoutParams(-1, -1))
         catalogue.personal.observe(viewLifecycleOwner) { personal ->
             original.isVisible = !personal
             personalPage.isVisible = personal
-            if (personal) catalogue.state.value?.let(personalPage::render)
-            catalogue.refresh()
+            if (personal) {
+                catalogue.state.value?.let(personalPage::render)
+                catalogue.refresh()
+            } else homeViewModel.loadAndCancel(DataStoreHelper.currentHomePage, false)
         }
         catalogue.state.observe(viewLifecycleOwner) { if (catalogue.personal.value == true) personalPage.render(it) }
         homeViewModel.resumeWatching.observe(viewLifecycleOwner) { catalogue.refreshLocal() }
@@ -744,7 +747,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             }
 
             val homeMasterAdapter = HomeParentItemAdapterPreview(
-                homeViewModel, accountViewModel, catalogue.state, { context -> personalContent(context, true) }
+                homeViewModel, accountViewModel
             )
             homeMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             homeMasterRecycler.adapter = homeMasterAdapter
@@ -850,8 +853,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         observe(homeViewModel.page) { data ->
             binding.apply {
                 if (isLayout(TV or EMULATOR)) {
-                    val plugin = APIHolder.getApiFromNameNull(homeViewModel.apiName.value)
-                        ?.sourcePlugin?.let { PluginManager.plugins[it] } as? Plugin
+                    val plugin = homeViewModel.repo?.api?.sourcePlugin?.let { PluginManager.plugins[it] } as? Plugin
                     homePreviewSettingsButton.isGone = plugin?.openSettings == null
                 }
                 
@@ -1015,7 +1017,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             while (ancestor != null) {
                 if (ancestor === cataloguePage) {
                     cataloguePage?.smoothScrollTo(0, 0)
-                    activity?.findViewById<View>(R.id.next_recommendations)?.requestFocus()
+                    activity?.findViewById<com.lagradost.cloudstream3.ui.next.NextNavigationBar>(R.id.next_top_bar)?.focusSelected()
                     return
                 }
                 ancestor = ancestor.parent
@@ -1038,16 +1040,18 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             isInsideRecycler -> {
                 binding?.homeMasterRecycler?.scrollToPosition(0)
                 // Defer focus request until after scroll ends
-                activity?.findViewById<View>(R.id.next_source)?.post {
-                    activity?.findViewById<View>(R.id.next_source)?.requestFocus()
+                activity?.findViewById<com.lagradost.cloudstream3.ui.next.NextNavigationBar>(R.id.next_top_bar)?.let { header ->
+                    header.post { header.focusSelected() }
                 }
             }
             // Case 2: Focus is on plugin selector or nearby buttons -> Move to home navigation
             currentFocus.id == R.id.next_source ||
+            currentFocus.id == R.id.next_category_dropdown ||
+            currentFocus.id == R.id.next_source_actions ||
             currentFocus.id == R.id.home_change_api ||
             currentFocus.id == R.id.home_preview_reload_provider ||
             currentFocus.id == R.id.home_preview_search_button -> {
-                activity?.findViewById<View>(R.id.next_nav_home)?.requestFocus()
+                activity?.findViewById<com.lagradost.cloudstream3.ui.next.NextNavigationBar>(R.id.next_top_bar)?.focusSelected()
             }
             // Case 3: Any other location -> Use default back behavior
             else -> helper.runDefault()

@@ -559,6 +559,9 @@ class CatalogDetailFragment : Fragment() {
         }
         if (savedInstanceState == null && arguments?.containsKey("cloudResumePercent") == true && validCloudResume()) {
             startPlayback()
+        } else if (savedInstanceState == null && arguments?.getBoolean("autoCatalogPlay") == true) {
+            arguments?.putBoolean("autoCatalogPlay", false)
+            startPlayback()
         }
         // Local playback history is metadata only; do not query sources here.
         if (savedInstanceState == null) viewLifecycleOwner.lifecycleScope.launch {

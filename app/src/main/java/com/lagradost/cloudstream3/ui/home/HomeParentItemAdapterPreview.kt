@@ -14,6 +14,7 @@ import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewbinding.ViewBinding
 import androidx.viewpager2.widget.ViewPager2
@@ -61,12 +62,17 @@ import com.lagradost.cloudstream3.utils.UIHelper.fixPaddingStatusbarView
 import com.lagradost.cloudstream3.utils.UIHelper.populateChips
 import androidx.core.graphics.toColorInt
 import com.lagradost.cloudstream3.ui.setRecycledViewPool
+import com.lagradost.cloudstream3.ui.next.NextTvStyle
+import com.lagradost.cloudstream3.ui.catalog.CatalogStore
+import com.lagradost.cloudstream3.tracking.TrackingJournal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HomeParentItemAdapterPreview(
     private val viewModel: HomeViewModel,
     private val accountViewModel: AccountViewModel,
-    private val sharedPersonalState: androidx.lifecycle.LiveData<com.lagradost.cloudstream3.ui.catalog.CatalogState>,
-    private val createPersonalPage: (android.content.Context) -> com.lagradost.cloudstream3.ui.catalog.CatalogPage,
 ) : ParentItemAdapter(
     id = "HomeParentItemAdapterPreview".hashCode(),
     clickCallback = {
@@ -106,7 +112,7 @@ class HomeParentItemAdapterPreview(
             )
         }
 
-        return HeaderViewHolder(binding, viewModel, accountViewModel, sharedPersonalState, createPersonalPage(parent.context))
+        return HeaderViewHolder(binding, viewModel, accountViewModel)
     }
 
     override fun onBindHeader(holder: ViewHolderState<Bundle>) {
@@ -133,8 +139,6 @@ class HomeParentItemAdapterPreview(
         val binding: ViewBinding,
         val viewModel: HomeViewModel,
         accountViewModel: AccountViewModel,
-        private val sharedPersonalState: androidx.lifecycle.LiveData<com.lagradost.cloudstream3.ui.catalog.CatalogState>,
-        private val sharedPersonalPage: com.lagradost.cloudstream3.ui.catalog.CatalogPage,
     ) :
         ViewHolderState<Bundle>(binding) {
 
@@ -343,29 +347,99 @@ class HomeParentItemAdapterPreview(
             itemView.findViewById(R.id.alternative_account_padding)
 
         private val homeNonePadding: View = itemView.findViewById(R.id.home_none_padding)
+        private var featured: LoadResponse? = null
+        private var featuredRead: Job? = null
+        private var featuredSave: Job? = null
+        private var lastFeaturedInteraction = 0L
+        private var featuredDots = -1 to -1
+        private var featuredHost: View? = null
+        private var featuredHeader: View? = null
+        private val featuredLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            (binding as? FragmentHomeHeadTvBinding)?.let(::sizeFeatured)
+        }
+        private val featuredTimer = object : Runnable {
+            override fun run() {
+                val tv = binding as? FragmentHomeHeadTvBinding ?: return
+                if (!itemView.isAttachedToWindow) return
+                val visible = android.graphics.Rect()
+                if (tv.homePreviewInfoBtt.isShown && itemView.hasWindowFocus() && !tv.homePreviewInfoBtt.hasFocus() &&
+                    tv.homePreviewInfoBtt.getGlobalVisibleRect(visible) && visible.height() >= tv.homePreviewInfoBtt.height/2 &&
+                    android.os.SystemClock.elapsedRealtime()-lastFeaturedInteraction >= 6000L) cycleFeatured(1,false)
+                itemView.postDelayed(this,6000L)
+            }
+        }
+        private fun cycleFeatured(step: Int,manual: Boolean=true) {
+            if (manual) lastFeaturedInteraction=android.os.SystemClock.elapsedRealtime()
+            val count=previewAdapter.itemCount
+            if (count > 1) previewViewpager.setCurrentItem((previewViewpager.currentItem+step+count)%count,false)
+        }
+        private fun sizeFeatured(tv: FragmentHomeHeadTvBinding) {
+            val density=itemView.resources.displayMetrics.density
+            val root=itemView.rootView
+            val host=root.findViewById<View>(R.id.nav_host_fragment)
+            val header=root.findViewById<com.lagradost.cloudstream3.ui.next.NextNavigationBar>(R.id.next_top_bar)
+            val width=itemView.width.takeIf { it>0 } ?: itemView.resources.displayMetrics.widthPixels
+            val overlay=header?.immersiveHome == true
+            val reserved=if (overlay) 0 else header?.height ?: 0
+            val viewport=(host?.height ?: 0)+reserved
+            val height=NextTvStyle.heroHeight(viewport.takeIf { it>0 } ?: itemView.resources.displayMetrics.heightPixels,density)
+                .minus(reserved).coerceAtLeast((300*density+.5f).toInt())
+            if (tv.homePreviewInfoBtt.layoutParams.height != height) tv.homePreviewInfoBtt.layoutParams = tv.homePreviewInfoBtt.layoutParams.apply { this.height=height }
+            NextTvStyle.fitHeroCaption(tv.homePreviewViewpagerText,tv.homePreviewText,tv.homePreviewDescription,
+                tv.homeBackgroundPosterWatermarkBadgeHolder,width,height,if (overlay) header?.height ?: 0 else 0)
+            // If a provider has no featured artwork, keep its first shelf below the overlay.
+            val inset=if (overlay && !tv.homePreviewInfoBtt.isVisible) header?.height ?: 0 else 0
+            if (homeNonePadding.layoutParams.height != inset) homeNonePadding.layoutParams = homeNonePadding.layoutParams.apply { this.height=inset }
+        }
+        private fun updateFeaturedDots(tv: FragmentHomeHeadTvBinding,position:Int) {
+            val count=previewAdapter.itemCount.coerceAtMost(10)
+            val index=position.coerceIn(0,9)
+            if (featuredDots == (count to index)) return
+            featuredDots=count to index
+            val dots=tv.nextSourceHeroDots
+            dots.removeAllViews()
+            val density=dots.resources.displayMetrics.density
+            fun dp(n:Int)=(n*density+.5f).toInt()
+            repeat(count) { i ->
+                dots.addView(View(dots.context).apply { background=android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if(i==index) android.graphics.Color.WHITE else 0x66ffffff);cornerRadius=dp(4).toFloat()
+                } },android.widget.LinearLayout.LayoutParams(dp(if(i==index)18 else 6),dp(5)).apply { marginEnd=dp(5) })
+            }
+            dots.isVisible=count>1
+            tv.nextSourceHeroPrev.isVisible=count>1; tv.nextSourceHeroNext.isVisible=count>1
+        }
+        private fun refreshFeaturedAction(tv: FragmentHomeHeadTvBinding,item: LoadResponse) {
+            featuredRead?.cancel()
+            val profile=DataStoreHelper.currentAccount
+            val owner=itemView.findViewTreeLifecycleOwner() ?: return
+            featuredRead=owner.lifecycleScope.launch {
+                val state=withContext(Dispatchers.IO) {
+                    if (DataStoreHelper.currentAccount!=profile) return@withContext null
+                    val media=TrackingJournal.title(item)
+                    val saved=media?.let { CatalogStore.contains(profile,it) } ?: false
+                    val resume=DataStoreHelper.getLastWatched(item.getId())?.takeUnless { it.isFromDownload }
+                    Triple(media,saved,resume)
+                } ?: return@launch
+                if (featured !== item || DataStoreHelper.currentAccount!=profile || !itemView.isAttachedToWindow) return@launch
+                tv.nextSourceHeroSave.isVisible=state.first!=null
+                val label=if (state.second) R.string.next_catalog_remove else R.string.next_catalog_save
+                tv.nextSourceHeroSave.contentDescription=itemView.context.getString(label)
+                NextTvStyle.setHeroIcon(tv.nextSourceHeroSave,if(state.second)R.drawable.ic_baseline_check_24 else R.drawable.ic_baseline_add_24)
+                tv.nextSourceHeroPlay.text=state.third?.episode?.takeIf { it>0 }?.let { itemView.context.getString(R.string.next_hero_resume_episode,it) }
+                    ?: itemView.context.getString(if (state.third!=null)R.string.next_hero_resume else R.string.next_catalog_play)
+            }
+        }
 
         fun onSelect(item: LoadResponse, position: Int) {
             (binding as? FragmentHomeHeadTvBinding)?.apply {
-                homePreviewDescription.isGone = item.plot.isNullOrBlank()
+                featured=item
+                val profile=DataStoreHelper.currentAccount
+                    homePreviewDescription.isGone = item.plot.isNullOrBlank()
                 homePreviewDescription.text = item.plot?.html() ?: ""
 
                 val scoreText = item.score?.toStringNull(0.1, 10, 1, false)
 
-                scoreText?.let { score ->
-                    homePreviewScore.text =
-                        homePreviewScore.context.getString(R.string.extension_rating, score)
-
-                    // while it should never fail, we do this just in case
-                    val rating = score.toDoubleOrNull() ?: item.score?.toDouble() ?: 0.0
-
-                    val color = when {
-                        rating < 5.0 -> "#eb2f2f".toColorInt() // Red
-                        rating < 8.0 -> "#eda009".toColorInt() // Yellow
-                        else -> "#3bb33b".toColorInt() // Green
-                    }
-                    homePreviewScore.backgroundTintList =
-                        android.content.res.ColorStateList.valueOf(color)
-                }
+                scoreText?.let { score -> homePreviewScore.text = "★ $score" }
                 homePreviewScore.isGone = scoreText == null
 
                 item.year?.let { year ->
@@ -380,22 +454,9 @@ class HomeParentItemAdapterPreview(
                 }
                 homePreviewDuration.isGone = duration == null || duration <= 0
 
-                val castText = item.actors?.take(3)?.joinToString(", ") { it.actor.name }
-                if (!castText.isNullOrBlank()) {
-                    homePreviewCast.text =
-                        homePreviewCast.context.getString(R.string.cast_format, castText)
-                    homePreviewCast.isVisible = true
-                } else {
-                    homePreviewCast.isVisible = false
-                }
+                homePreviewCast.isVisible = false
 
                 homePreviewText.text = item.name.html()
-                populateChips(
-                    homePreviewTags,
-                    item.tags?.take(6) ?: emptyList(),
-                    R.style.ChipFilledSemiTransparent,
-                    null
-                )
 
 
                 bindLogo(
@@ -405,14 +466,31 @@ class HomeParentItemAdapterPreview(
                     logoView = homeBackgroundPosterWatermarkBadgeHolder
                 )
 
-                homePreviewTags.isGone =
-                    item.tags.isNullOrEmpty()
-
-                homePreviewInfoBtt.setOnClickListener { view ->
-                    viewModel.click(
-                        LoadClickCallback(0, view, position, item)
-                    )
+                homePreviewTags.isGone = true
+                nextSourceHeroPlay.isVisible=!item.comingSoon
+                nextSourceHeroPlay.setText(R.string.next_catalog_play)
+                nextSourceHeroSave.isVisible=TrackingJournal.title(item)!=null
+                nextSourceHeroSave.contentDescription=itemView.context.getString(R.string.next_catalog_save)
+                NextTvStyle.setHeroIcon(nextSourceHeroSave,R.drawable.ic_baseline_add_24)
+                fun open(view: View,play: Boolean) {
+                    if (featured !== item || DataStoreHelper.currentAccount!=profile) return
+                    if ((activity as? MainActivity)?.openSourcePreview(item,play)!=true)
+                        viewModel.click(LoadClickCallback(if(play) START_ACTION_RESUME_LATEST else 0,view,position,item))
                 }
+                nextSourceHeroPlay.setOnClickListener { open(it,true) }
+                nextSourceHeroInfo.setOnClickListener { open(it,false) }
+                nextSourceHeroSave.setOnClickListener {
+                    if (featured !== item || featuredSave?.isActive==true || DataStoreHelper.currentAccount!=profile) return@setOnClickListener
+                    val owner=itemView.findViewTreeLifecycleOwner() ?: return@setOnClickListener
+                    featuredSave=owner.lifecycleScope.launch {
+                        withContext(Dispatchers.IO) {
+                            if (DataStoreHelper.currentAccount==profile) TrackingJournal.title(item)?.let { media -> CatalogStore.toggle(profile,media) }
+                        }
+                        if (featured === item && itemView.isAttachedToWindow) refreshFeaturedAction(this@apply,item)
+                    }
+                }
+                updateFeaturedDots(this,position)
+                refreshFeaturedAction(this,item)
             }
             (binding as? FragmentHomeHeadBinding)?.apply {
                 //homePreviewImage.setImage(item.posterUrl, item.posterHeaders)
@@ -499,6 +577,10 @@ class HomeParentItemAdapterPreview(
 
         fun onViewDetachedFromWindow() {
             previewViewpager.unregisterOnPageChangeCallback(previewCallback)
+            itemView.removeCallbacks(featuredTimer)
+            featuredHost?.removeOnLayoutChangeListener(featuredLayoutListener); featuredHost=null
+            featuredHeader?.removeOnLayoutChangeListener(featuredLayoutListener); featuredHeader=null
+            featuredRead?.cancel(); featuredRead=null
         }
 
         private val toggleList = listOf<Pair<Chip, WatchType>>(
@@ -515,9 +597,7 @@ class HomeParentItemAdapterPreview(
 
         init {
             resumeHolder.isVisible = false; bookmarkHolder.isVisible = false
-            (binding.root as android.widget.LinearLayout).addView(sharedPersonalPage, android.widget.LinearLayout.LayoutParams(-1,-2))
-            sharedPersonalPage.isVisible = false
-            previewViewpager.setPageTransformer(HomeScrollTransformer())
+            if (binding !is FragmentHomeHeadTvBinding) previewViewpager.setPageTransformer(HomeScrollTransformer())
 
             previewViewpager.adapter = previewAdapter
             resumeRecyclerView.adapter = resumeAdapter
@@ -611,37 +691,24 @@ class HomeParentItemAdapterPreview(
                     viewModel.queryTextSubmit("")
                 }*/
 
-                // A workaround to the focus problem of always centering the view on focus
-                // as that causes higher android versions to stretch the ui when switching between shows
-                var lastFocusTimeoutMs = 0L
-                homePreviewInfoBtt.setOnFocusChangeListener { view, hasFocus ->
-                    val lastFocusMs = lastFocusTimeoutMs
-                    // Always reset timer, as we only want to update
-                    // it if we have not interacted in half a second
-                    lastFocusTimeoutMs = System.currentTimeMillis()
-                    if (!hasFocus) return@setOnFocusChangeListener
-                    if (lastFocusMs + 500L < System.currentTimeMillis()) {
-                        MainActivity.centerView(view)
-                    }
+                homePreviewInfoBtt.isFocusable=false
+                homePreviewInfoBtt.isClickable=false
+                homePreviewInfoBtt.descendantFocusability=ViewGroup.FOCUS_AFTER_DESCENDANTS
+                NextTvStyle.applyHeroAction(nextSourceHeroPlay,R.drawable.ic_baseline_play_arrow_24,true)
+                NextTvStyle.applyHeroAction(nextSourceHeroInfo,R.drawable.ic_outline_info_24)
+                NextTvStyle.applyHeroAction(nextSourceHeroSave,R.drawable.ic_baseline_add_24)
+                NextTvStyle.applyHeroAction(nextSourceHeroPrev)
+                NextTvStyle.applyHeroAction(nextSourceHeroNext)
+                nextSourceHeroPrev.contentDescription=itemView.context.getString(R.string.next_catalog_prev)
+                nextSourceHeroNext.contentDescription=itemView.context.getString(R.string.next_catalog_next)
+                nextSourceHeroPrev.setOnClickListener { cycleFeatured(-1) }
+                nextSourceHeroNext.setOnClickListener { cycleFeatured(1) }
+                nextSourceHeroPlay.maxWidth=(195*itemView.resources.displayMetrics.density+.5f).toInt()
+                nextSourceHeroPlay.ellipsize=android.text.TextUtils.TruncateAt.END
+                itemView.addOnLayoutChangeListener { _,left,_,right,_,oldLeft,_,oldRight,_ ->
+                    if (right-left != oldRight-oldLeft) sizeFeatured(this@apply)
                 }
 
-                // Carousel paging is explicitly horizontal. Tiny focus sentinels were also
-                // reachable from vertical focus search and could jump back to Home.
-                homePreviewInfoBtt.setOnKeyListener { _, key, event ->
-                    if (event.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                    when (key) {
-                        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (previewViewpager.currentItem > 0) previewViewpager.setCurrentItem(previewViewpager.currentItem - 1,true)
-                            else activity?.findViewById<View>(R.id.next_nav_home)?.requestFocus()
-                            true
-                        }
-                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            previewViewpager.setCurrentItem(previewViewpager.currentItem+1,true)
-                            true
-                        }
-                        else -> false
-                    }
-                }
             }
 
             (binding as? FragmentHomeHeadBinding)?.apply {
@@ -660,20 +727,23 @@ class HomeParentItemAdapterPreview(
         }
 
         private fun updatePreview(preview: Resource<Pair<Boolean, List<LoadResponse>>>) {
-            if (preview is Resource.Success) {
-                homeNonePadding.apply {
-                    val params = layoutParams
-                    params.height = 0
-                    layoutParams = params
-                }
-            } else fixPaddingStatusbarView(homeNonePadding)
+            if (binding !is FragmentHomeHeadTvBinding) {
+                if (preview is Resource.Success) {
+                    if (homeNonePadding.layoutParams.height != 0) homeNonePadding.layoutParams = homeNonePadding.layoutParams.apply { height = 0 }
+                } else fixPaddingStatusbarView(homeNonePadding)
+            }
 
             when (preview) {
                 is Resource.Success -> {
                     homePreviewShimmer?.stopShimmer()
                     homePreviewShimmer?.isGone = true
-                    previewAdapter.submitList(preview.value.second)
                     previewAdapter.hasMoreItems = preview.value.first
+                    previewAdapter.submitList(preview.value.second,Runnable {
+                        if (itemView.isAttachedToWindow) {
+                            val pos=previewViewpager.currentItem.coerceAtMost((previewAdapter.itemCount-1).coerceAtLeast(0))
+                            previewAdapter.getItemOrNull(pos)?.takeIf { it !== featured }?.let { onSelect(it,pos) }
+                        }
+                    })
                     /*if (!.setItems(
                             preview.value.second,
                             preview.value.first
@@ -693,24 +763,30 @@ class HomeParentItemAdapterPreview(
                     previewViewpagerText.isVisible = true
                     alternativeAccountPadding?.isVisible = false
                     (binding as? FragmentHomeHeadTvBinding)?.apply {
-                        homePreviewInfoBtt.isVisible = true
+                        homePreviewInfoBtt.isVisible = preview.value.second.isNotEmpty()
+                        sizeFeatured(this)
                     }
-                    // Explicitly bind the current item to ensure instant loading
+                    // Only bind immediately if the displayed title changed. Incremental additions
+                    // must not reload the same artwork or its saved/resume state.
                     val currentPos = previewViewpager.currentItem
                     val item = preview.value.second.getOrNull(currentPos)
-                    if (item != null) {
-                        onSelect(item, currentPos)
-                    }
+                    if (item != null && item !== featured) onSelect(item, currentPos)
                 }
 
                 is Resource.Loading -> {
+                    featured=null; featuredRead?.cancel()
                     previewViewpager.isGone = true
                     previewViewpagerText.isGone = true
                     homePreviewShimmer?.isVisible = true
                     homePreviewShimmer?.startShimmer()
+                    (binding as? FragmentHomeHeadTvBinding)?.let { tv ->
+                        tv.homePreviewInfoBtt.isVisible=true
+                        sizeFeatured(tv)
+                    }
                 }
 
                 else -> {
+                    featured=null; featuredRead?.cancel()
                     homePreviewShimmer?.stopShimmer()
                     homePreviewShimmer?.isGone = true
                     previewAdapter.submitList(listOf())
@@ -720,6 +796,7 @@ class HomeParentItemAdapterPreview(
                     alternativeAccountPadding?.isVisible = true
                     (binding as? FragmentHomeHeadTvBinding)?.apply {
                         homePreviewInfoBtt.isVisible = false
+                        sizeFeatured(this)
                     }
                     //previewHeader.isVisible = false
                 }
@@ -791,6 +868,15 @@ class HomeParentItemAdapterPreview(
 
         fun onViewAttachedToWindow() {
             previewViewpager.registerOnPageChangeCallback(previewCallback)
+            (binding as? FragmentHomeHeadTvBinding)?.let { tv ->
+                featuredHost=itemView.rootView.findViewById(R.id.nav_host_fragment)
+                featuredHeader=itemView.rootView.findViewById(R.id.next_top_bar)
+                featuredHost?.addOnLayoutChangeListener(featuredLayoutListener)
+                featuredHeader?.addOnLayoutChangeListener(featuredLayoutListener)
+                sizeFeatured(tv)
+                itemView.removeCallbacks(featuredTimer)
+                itemView.postDelayed(featuredTimer,6000L)
+            }
 
             previewViewpager.apply {
                 observe(viewModel.preview) {
@@ -802,7 +888,6 @@ class HomeParentItemAdapterPreview(
                         binding.homePreviewReloadProvider.isGone = (name == noneApi.name)
                     }
                 }*/
-                observe(sharedPersonalState) { sharedPersonalPage.render(it) }
 
             }
         }

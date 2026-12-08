@@ -35,16 +35,15 @@
                 android:id="@+id/home_preview_info_btt"
                 android:layout_width="match_parent"
                 android:layout_height="310dp"
-                android:layout_marginStart="18dp"
-                android:layout_marginTop="10dp"
-                android:layout_marginEnd="18dp"
+                android:layout_marginTop="0dp"
 
                 android:backgroundTint="@color/transparent"
                 android:focusable="true"
-                android:foreground="@drawable/outline_drawable"
+                android:foreground="@null"
                 android:nextFocusUp="@id/next_browse_sources"
 
-                app:cardCornerRadius="@dimen/rounded_image_radius">
+                app:cardCornerRadius="0dp"
+                app:cardElevation="0dp">
 
                 <androidx.viewpager2.widget.ViewPager2
                     android:id="@+id/home_preview_viewpager"
@@ -57,24 +56,29 @@
 
                 <include layout="@layout/loading_hero_banner" />
 
+                <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/next_cinematic_hero_scrim" android:importantForAccessibility="no" />
+
                 <LinearLayout
                     android:id="@+id/home_preview_viewpager_text"
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="@drawable/next_hero_scrim"
-                    android:layout_gravity="bottom"
-                    android:layout_marginStart="@dimen/navbar_width"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|start"
                     android:gravity="bottom"
                     android:orientation="vertical"
-                    android:padding="24dp">
+                    android:paddingStart="38dp"
+                    android:paddingEnd="38dp"
+                    android:paddingTop="16dp"
+                    android:paddingBottom="31dp">
+
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="9dp" android:background="@drawable/next_hero_badge" android:paddingHorizontal="8dp" android:paddingVertical="3dp" android:text="@string/next_hero_featured" android:textColor="#DEEBF8" android:textSize="10sp" android:textStyle="bold" android:letterSpacing="0.06" />
 
                     <ImageView
                         android:id="@+id/home_background_poster_watermark_badge_holder"
                         android:layout_width="wrap_content"
-                        android:layout_height="72dp"
+                        android:layout_height="80dp"
                         android:contentDescription="LogoURL"
-                        android:minHeight="72dp"
-                        android:maxWidth="220dp"
+                        android:minHeight="80dp"
+                        android:maxWidth="420dp"
                         android:scaleType="fitStart"
                         android:adjustViewBounds="true" />
 
@@ -82,17 +86,20 @@
                     <TextView
                         android:textColor="@color/textColor"
                         android:id="@+id/home_preview_text"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="0dp"
+                        android:maxWidth="540dp"
                         android:ellipsize="end"
                         android:maxLines="2"
-                        android:textSize="36sp"
+                        android:textSize="42sp"
+                        android:fontFamily="sans-serif-black"
                         android:textStyle="bold"
                         android:shadowColor="#B0000000"
                         android:shadowDx="0"
                         android:shadowDy="2"
                         android:shadowRadius="4"
+                        android:includeFontPadding="false"
                         tools:text="The Perfect Run" />
 
                     <LinearLayout
@@ -107,13 +114,11 @@
                             android:id="@+id/home_preview_score"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:background="@drawable/rating_bg_color"
+                            android:background="@null"
                             android:textColor="@color/white"
+                            android:textSize="13sp"
                             android:textStyle="bold"
-                            android:paddingStart="6dp"
-                            android:paddingEnd="6dp"
-                            android:paddingTop="2dp"
-                            android:paddingBottom="2dp"
+                            android:paddingStart="0dp"
                             android:layout_marginEnd="12dp"
                             tools:text="IMDb : 8.5" />
 
@@ -143,7 +148,7 @@
                         android:maxLines="3"
                         android:paddingBottom="5dp"
                         android:textSize="15sp"
-                        android:textColor="@color/textColor"
+                        android:textColor="@color/grayTextColor"
                         android:shadowColor="#B0000000"
                         android:shadowDx="0"
                         android:shadowDy="2"
@@ -168,18 +173,14 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/next_hero_action"
-                        android:paddingHorizontal="18dp"
-                        android:paddingVertical="9dp"
-                        android:text="@string/home_info"
-                        android:textColor="#121212"
-                        android:textSize="15sp"
-                        android:textStyle="bold"
-                        android:importantForAccessibility="no" />
+                    <LinearLayout android:id="@+id/next_source_hero_actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
+                        <TextView android:id="@+id/next_source_hero_play" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:gravity="center" android:text="@string/next_catalog_play" android:textStyle="bold" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/next_browse_sources" />
+                        <TextView android:id="@+id/next_source_hero_info" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:gravity="center" android:text="@string/next_catalog_details" android:textStyle="bold" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/next_browse_sources" />
+                        <TextView android:id="@+id/next_source_hero_save" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:gravity="center" android:text="@string/next_catalog_save" android:textStyle="bold" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/next_browse_sources" />
+                        <TextView android:id="@+id/next_source_hero_prev" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:gravity="center" android:text="&#8249;" android:textStyle="bold" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/next_browse_sources" />
+                        <TextView android:id="@+id/next_source_hero_next" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:gravity="center" android:text="&#8250;" android:textStyle="bold" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/next_browse_sources" />
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/next_source_hero_dots" android:layout_width="wrap_content" android:layout_height="18dp" android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal" android:importantForAccessibility="no" />
                 </LinearLayout>
 
             </androidx.cardview.widget.CardView>
@@ -211,10 +212,10 @@
                 android:layout_marginEnd="0dp"
                 android:background="@drawable/player_button_tv_attr_no_bg"
                 android:gravity="center_vertical"
-                android:nextFocusLeft="@id/home_preview_info_btt"
+                android:nextFocusLeft="@id/next_source_hero_info"
                 android:nextFocusRight="@id/home_preview_reload_provider"
                 android:nextFocusUp="@id/home_preview_change_api"
-                android:nextFocusDown="@id/home_preview_info_btt">
+                android:nextFocusDown="@id/next_source_hero_info">
 
                 <requestFocus />
             </com.google.android.material.button.MaterialButton>
@@ -230,7 +231,7 @@
                 android:nextFocusLeft="@id/home_preview_change_api"
                 android:nextFocusRight="@id/home_preview_search_button"
                 android:nextFocusUp="@id/home_preview_reload_provider"
-                android:nextFocusDown="@id/home_preview_info_btt"
+                android:nextFocusDown="@id/next_source_hero_info"
                 android:padding="10dp"
                 android:src="@drawable/ic_refresh"
                 android:tag="@string/tv_no_focus_tag"
@@ -248,7 +249,7 @@
                 android:nextFocusLeft="@id/home_preview_reload_provider"
                 android:nextFocusRight="@id/home_preview_switch_account"
                 android:nextFocusUp="@id/home_preview_search_button"
-                android:nextFocusDown="@id/home_preview_info_btt"
+                android:nextFocusDown="@id/next_source_hero_info"
                 android:padding="10dp"
                 android:src="@drawable/search_icon"
                 android:tag="@string/tv_no_focus_tag"
@@ -264,7 +265,7 @@
                 android:focusable="true"
                 android:nextFocusLeft="@id/home_preview_search_button"
                 android:nextFocusRight="@id/home_preview_switch_account"
-                android:nextFocusDown="@id/home_preview_info_btt"
+                android:nextFocusDown="@id/next_source_hero_info"
                 android:padding="10dp"
                 android:src="@drawable/ic_outline_account_circle_24"
                 android:tag="@string/tv_no_focus_tag"
@@ -351,7 +352,7 @@
             android:layout_height="wrap_content"
             android:clipToPadding="false"
             android:descendantFocusability="afterDescendants"
-            android:nextFocusUp="@id/home_preview_info_btt"
+            android:nextFocusUp="@id/next_source_hero_info"
             android:nextFocusDown="@id/home_type_holder"
             android:orientation="horizontal"
             android:paddingStart="8dp"

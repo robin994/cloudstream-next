@@ -43,6 +43,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.ui.next.HomeContentFocus
+import com.lagradost.cloudstream3.ui.next.NextTvStyle
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.tracking.CatalogEntry
 import com.lagradost.cloudstream3.tracking.CatalogSection
@@ -66,17 +67,23 @@ class CatalogPage(
     private val libraryMode: Boolean = false,
     private val openOtherLibraries: (() -> Unit)? = null,
     private val openCloudResume: (com.lagradost.cloudstream3.tracking.PlaybackCheckpoint) -> Unit = {},
+    private val playFeatured: (CatalogEntry) -> Unit = open,
 ) : ScrollView(context) {
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    private val wideTv = tv && resources.configuration.screenWidthDp >= 720
+    private val cinematic = wideTv && !discover && !embeddedPersonal && !libraryMode
+    private val cinematicBackground = 0xff0a0d13.toInt()
+    private val contentInset = dp(38)
     private val body = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(6), dp(16), dp(28))
+        val inset = if (cinematic) 0 else if (wideTv && !embeddedPersonal) contentInset else dp(16)
+        setPadding(inset, if (cinematic) 0 else dp(6), inset, dp(28))
         clipChildren = false
         clipToPadding = false
     }
-    private val fg = context.getResourceColor(R.attr.textColor)
-    private val bg = context.getResourceColor(R.attr.primaryBlackBackground)
-    private val sub = context.getResourceColor(R.attr.grayTextColor)
+    private val fg = if (cinematic) 0xfff4f4f5.toInt() else context.getResourceColor(R.attr.textColor)
+    private val bg = if (cinematic) cinematicBackground else context.getResourceColor(R.attr.primaryBlackBackground)
+    private val sub = if (cinematic) 0xffb7bec9.toInt() else context.getResourceColor(R.attr.grayTextColor)
     private val surface = context.getResourceColor(R.attr.boxItemBackground)
     private var state = CatalogState()
     private var kindFilter: TrackingKind? = null
@@ -88,9 +95,20 @@ class CatalogPage(
     private var libraryMore: TextView? = null
     private val hero = FrameLayout(context)
     private val heroImage = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-    private val heroTitle = label(if (tv) 35f else 25f, Color.WHITE, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+    private val heroTitle = label(if (cinematic) 42f else if (tv) 35f else 25f, Color.WHITE, true).apply {
+        id = R.id.next_hero_title; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        if (cinematic) { typeface = Typeface.create("sans-serif-black", Typeface.BOLD); includeFontPadding = false }
+    }
     private val heroLocalization = CatalogTextBinding(heroTitle)
-    private val heroDescription = label(15f, Color.WHITE).apply { maxLines = if (tv) 3 else 2; ellipsize = TextUtils.TruncateAt.END }
+    private val heroDescription = label(15f, if (cinematic) sub else Color.WHITE).apply { maxLines = if (tv) 3 else 2; ellipsize = TextUtils.TruncateAt.END }
+    private val heroBadge = label(10f, 0xffdeebf8.toInt(), true).apply {
+        setText(R.string.next_hero_featured); letterSpacing = .06f; setPadding(dp(8),dp(3),dp(8),dp(3))
+        setBackgroundResource(R.drawable.next_hero_badge)
+    }
+    private val heroMetadata = label(13f, fg, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+    private val heroLogo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_START; isVisible = false }
+    private val heroCaption = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val heroPrimary = button(R.string.next_catalog_play) { heroItems.getOrNull(heroIndex)?.let(::playHero) }.apply { id = R.id.next_hero_primary }
     private val heroOpen = button(R.string.next_catalog_details) { heroItems.getOrNull(heroIndex)?.let(open) }
     private val heroSave = button(R.string.next_catalog_save) { heroItems.getOrNull(heroIndex)?.let {
         performCatalogAction(state.profile, it)
@@ -105,12 +123,22 @@ class CatalogPage(
     private val heroControls = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val heroPrev = buttonText("‹") { cycle(-1) }.apply { contentDescription = context.getString(R.string.next_catalog_prev) }
     private val heroNext = buttonText("›") { cycle(1) }.apply { contentDescription = context.getString(R.string.next_catalog_next) }
+    private val heroDots = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    private val dotViews = ArrayList<View>(10)
+    private var dotCount = -1
+    private var dotIndex = -1
+    private var heroDetailsJob: Job? = null
+    private var heroDetailKey: Triple<String, TrackingTitle, String>? = null
+    private var heroPresentation: CatalogHeroPresentation.Data? = null
+    private var heroLogoUrl: String? = null
     private val rows = linkedMapOf<String, Shelf>()
     private val posterPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 12) }
     private data class SectionCards(val entries: List<CatalogEntry>, val filter: TrackingKind?, val cards: List<CatalogCard>)
     private val sectionCards = mutableMapOf<CatalogSection, SectionCards>()
     private var heroProfile = ""
     private var lastHeroInteraction = 0L
+    private var captionHeader: View? = null
+    private val captionHeaderListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> resizeCinematicHero(width,height) }
     private val heroTimer = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow || discover) return
@@ -123,11 +151,19 @@ class CatalogPage(
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (cinematic) {
+            captionHeader = rootView.findViewById(R.id.next_top_bar)
+            captionHeader?.addOnLayoutChangeListener(captionHeaderListener)
+            resizeCinematicHero(width,height)
+        }
         removeCallbacks(heroTimer)
         if (!discover && !embeddedPersonal && !libraryMode) postDelayed(heroTimer, 6000L)
+        if (cinematic && heroItems.isNotEmpty()) renderHero()
     }
     override fun onDetachedFromWindow() {
+        captionHeader?.removeOnLayoutChangeListener(captionHeaderListener); captionHeader = null
         removeCallbacks(heroTimer)
+        heroDetailsJob?.cancel(); heroDetailsJob = null; heroDetailKey = null
         optionsJob?.cancel()
         optionsJob = null
         super.onDetachedFromWindow()
@@ -153,7 +189,7 @@ class CatalogPage(
         top.addView(titleGroup, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(button(R.string.next_catalog_refresh, refresh))
         if (libraryMode && openOtherLibraries != null) top.addView(button(R.string.next_library_other_services, openOtherLibraries))
-        if (!embeddedPersonal) body.addView(top)
+        if (!embeddedPersonal && !cinematic) body.addView(top)
         if (libraryMode) {
             val tabs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for ((key, title) in listOf("all" to R.string.next_browse_all, "watching" to R.string.type_watching, "completed" to R.string.type_completed,
@@ -179,9 +215,10 @@ class CatalogPage(
             body.addView(filter)
         } else {
             buildHero()
+            if (cinematic) shelf("resume", R.string.next_catalog_continue)
             shelf("mine", R.string.next_catalog_my_list)
             shelf("pending", R.string.next_catalog_pending)
-            shelf("resume", R.string.next_catalog_continue)
+            if (!cinematic) shelf("resume", R.string.next_catalog_continue)
             shelf("recommended", R.string.next_catalog_recommended)
         }
         if (!libraryMode && !embeddedPersonal && discover) {
@@ -193,10 +230,14 @@ class CatalogPage(
             shelf("upcoming", R.string.next_catalog_upcoming)
             shelf("popular", R.string.next_catalog_popular)
         }
+        if (cinematic) {
+            // Catalog source and manual refresh remain available without duplicating the Home header.
+            body.addView(top, LinearLayout.LayoutParams(-1,-2).apply { marginStart=contentInset; marginEnd=contentInset; topMargin=dp(16) })
+        }
     }
     /** Prefer the actual video catalog over the management actions when entering from the Home strip. */
     fun requestEntryFocus(): Boolean {
-        if (heroItems.isNotEmpty() && HomeContentFocus.request(heroOpen)) return true
+        if (heroItems.isNotEmpty() && HomeContentFocus.request(if (cinematic && heroPrimary.isVisible) heroPrimary else heroOpen)) return true
         if (rows.values.any { HomeContentFocus.requestFirst(it.recycler) }) return true
         return HomeContentFocus.requestFirst(this)
     }
@@ -217,27 +258,72 @@ class CatalogPage(
         maxLines = 2; isFocusable = true; isClickable = true
         background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(10).toFloat() }
         foreground = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.drawable.outline_drawable_less)
+        if (wideTv) NextTvStyle.applyPill(this)
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6); topMargin = dp(4); bottomMargin = dp(4) }
         setOnClickListener { action() }
     }
     private fun buildHero() {
-        hero.background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(12).toFloat() }
-        hero.clipToOutline = true
+        hero.id = R.id.next_hero_container
+        hero.background = GradientDrawable().apply { setColor(if (cinematic) bg else surface); cornerRadius = if (cinematic) 0f else dp(12).toFloat() }
+        hero.clipToOutline = !cinematic
         hero.setOnClickListener { heroItems.getOrNull(heroIndex)?.let(open) }
         hero.isFocusable = false
         hero.addView(heroImage, FrameLayout.LayoutParams(-1, -1))
-        hero.addView(View(context).apply { setBackgroundResource(R.drawable.next_hero_scrim) }, FrameLayout.LayoutParams(-1, -1))
-        val caption = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16))
+        hero.addView(View(context).apply { setBackgroundResource(if (cinematic) R.drawable.next_cinematic_hero_scrim else R.drawable.next_hero_scrim) }, FrameLayout.LayoutParams(-1, -1))
+        heroCaption.setPadding(if (cinematic) contentInset else dp(20), dp(16), dp(20), if (cinematic) dp(31) else dp(16))
+        if (cinematic) {
+            heroCaption.addView(heroBadge, LinearLayout.LayoutParams(-2,-2).apply { bottomMargin=dp(9) })
+            heroCaption.addView(heroLogo, LinearLayout.LayoutParams(-1,dp(80)).apply { bottomMargin=dp(6) })
+            heroCaption.addView(heroTitle, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(9) })
+            heroCaption.addView(heroMetadata, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(5) })
+            heroCaption.addView(heroDescription, LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(9) })
+            styleHeroAction(heroPrimary, R.drawable.ic_baseline_play_arrow_24, primary=true)
+            styleHeroAction(heroOpen, R.drawable.ic_outline_info_24)
+            styleHeroAction(heroSave, R.drawable.ic_baseline_add_24)
+            styleHeroAction(heroPrev); styleHeroAction(heroNext)
+            heroControls.addView(heroPrimary)
+        } else {
+            heroCaption.addView(heroTitle); heroCaption.addView(heroDescription)
         }
-        caption.addView(heroTitle); caption.addView(heroDescription)
         heroControls.addView(heroOpen); heroControls.addView(heroSave); heroControls.addView(heroPrev); heroControls.addView(heroNext)
-        caption.addView(heroControls)
-        hero.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        heroCaption.addView(heroControls)
+        if (cinematic) heroCaption.addView(heroDots, LinearLayout.LayoutParams(-2,dp(18)).apply { topMargin=dp(6) })
+        hero.addView(heroCaption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.START))
         heroEmpty.gravity = Gravity.CENTER
         heroEmpty.setPadding(dp(16), dp(16), dp(16), dp(16))
         hero.addView(heroEmpty, FrameLayout.LayoutParams(-1, -1))
         body.addView(hero, LinearLayout.LayoutParams(-1, dp(if (tv) 310 else 300)).apply { topMargin = dp(12); bottomMargin = dp(8) })
+        if (cinematic) (hero.layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = 0; hero.layoutParams = this }
+    }
+    private fun styleHeroAction(view: TextView, icon: Int? = null, primary: Boolean = false) = NextTvStyle.applyHeroAction(view,icon,primary)
+    private fun setHeroIcon(view: TextView, res: Int?, primary: Boolean = false) = NextTvStyle.setHeroIcon(view,res,primary)
+    override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
+        super.onSizeChanged(w,h,oldw,oldh)
+        resizeCinematicHero(w,h)
+    }
+    private fun resizeCinematicHero(w: Int,h: Int) {
+        if (!cinematic || w <= 0 || h <= 0) return
+        // Keep the first shelf visible at the bottom of a 16:9 screen, like a streaming service.
+        val height = NextTvStyle.heroHeight(h,resources.displayMetrics.density)
+        if (hero.layoutParams.height != height) hero.layoutParams = hero.layoutParams.apply { this.height = height }
+        val inset = captionHeader?.takeIf { it.isShown }?.height ?: 0
+        NextTvStyle.fitHeroCaption(heroCaption,heroTitle,heroDescription,heroLogo,w,height,inset)
+    }
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+        if (!cinematic) return super.computeScrollDeltaToGetChildRectOnScreen(rect)
+        val header = rootView.findViewById<View>(R.id.next_top_bar)
+        val adjusted = Rect(rect)
+        if (header?.isShown == true) adjusted.top -= header.height
+        return super.computeScrollDeltaToGetChildRectOnScreen(adjusted)
+    }
+    private fun playHero(item: CatalogEntry) {
+        if (DataStoreHelper.currentAccount != state.profile) return
+        val resume = state.heroResume[item]
+        when {
+            resume?.cloud != null -> openCloudResume(resume.cloud)
+            resume?.local != null -> openLocal(resume.local,true)
+            else -> playFeatured(item)
+        }
     }
     private fun cycle(step: Int, manual: Boolean = true) {
         if (manual) lastHeroInteraction = SystemClock.elapsedRealtime()
@@ -248,11 +334,14 @@ class CatalogPage(
     private fun renderHero() {
         val item = heroItems.getOrNull(heroIndex)
         heroEmpty.isVisible = item == null
+        heroCaption.isVisible = item != null
         heroControls.isVisible = item != null
-        heroTitle.isVisible = item != null
+        if (!cinematic) heroTitle.isVisible = item != null
         heroDescription.isVisible = !item?.overview.isNullOrBlank()
         if (item == null) {
             heroLocalization.clear()
+            heroDetailsJob?.cancel(); heroDetailsJob = null; heroDetailKey = null; heroPresentation = null
+            updateHeroLogo(null)
             if (heroImageUrl != null) {
                 heroImageUrl = null
                 heroImage.loadImage(null as String?)
@@ -267,23 +356,99 @@ class CatalogPage(
             heroImage.loadImage(url)
             if (url == null) heroImage.setImageDrawable(null)
         }
-        if (heroTitle.text.toString() != item.media.title) heroTitle.text = item.media.title
-        if (heroDescription.text.toString() != item.overview.orEmpty()) heroDescription.text = item.overview
-        heroLocalization.bind(state.profile, item.media) { translation ->
-            heroTitle.text = translation.title ?: item.media.title
-            heroDescription.text = translation.overview ?: item.overview
-            heroDescription.isVisible = !heroDescription.text.isNullOrBlank()
+        if (cinematic) {
+            val key = Triple(state.profile,item.media,resources.configuration.locales[0].toLanguageTag())
+            if (heroDetailKey != key) {
+                heroDetailsJob?.cancel(); heroDetailsJob = null; heroPresentation = null
+                heroDetailKey = key; updateHeroLogo(null)
+            }
+            if (heroPresentation == null && heroDetailsJob?.isActive != true && isAttachedToWindow && isShown) {
+                heroDetailsJob = findViewTreeLifecycleOwner()?.lifecycleScope?.launch {
+                    val data = CatalogHeroPresentation.load(key.first,key.second,key.third)
+                    if (heroDetailKey == key && DataStoreHelper.currentAccount == key.first && isAttachedToWindow) {
+                        heroPresentation = data ?: CatalogHeroPresentation.Data(null,com.lagradost.cloudstream3.tracking.CatalogTranslation(null,null))
+                        applyHeroPresentation(item)
+                    }
+                }
+            }
+            applyHeroPresentation(item)
+        } else {
+            if (heroTitle.text.toString() != item.media.title) heroTitle.text = item.media.title
+            if (heroDescription.text.toString() != item.overview.orEmpty()) heroDescription.text = item.overview
+            heroLocalization.bind(state.profile, item.media) { translation ->
+                heroTitle.text = translation.title ?: item.media.title
+                heroDescription.text = translation.overview ?: item.overview
+                heroDescription.isVisible = !heroDescription.text.isNullOrBlank()
+            }
         }
         val action = heroActionOverride?.takeIf { it.first == item }?.second ?: state.heroActions[item] ?: CatalogActionState(false, false)
         val actionText = context.getString(action.label(item))
-        if (heroSave.text.toString() != actionText) heroSave.text = actionText
+        if (cinematic) {
+            val future = item.releaseAtMs?.let { it > System.currentTimeMillis() } == true
+            heroPrimary.isVisible = !future
+            val resume = state.heroResume[item]
+            val episode = (resume?.local as? DataStoreHelper.ResumeWatchingResult)?.episode?.takeIf { it > 0 }
+            val primaryText = when {
+                episode != null -> context.getString(R.string.next_hero_resume_episode,episode)
+                resume != null -> context.getString(R.string.next_hero_resume)
+                else -> context.getString(R.string.next_catalog_play)
+            }
+            if (heroPrimary.text.toString() != primaryText) heroPrimary.text = primaryText
+            heroPrimary.maxWidth = dp(195)
+            heroPrimary.ellipsize = TextUtils.TruncateAt.END
+            val icon = if (action.saved || action.reminder) R.drawable.ic_baseline_check_24 else R.drawable.ic_baseline_add_24
+            if (heroSave.contentDescription != actionText) { heroSave.contentDescription = actionText; setHeroIcon(heroSave,icon) }
+            updateHeroDots()
+        } else if (heroSave.text.toString() != actionText) heroSave.text = actionText
         heroPrev.isVisible = heroItems.size > 1; heroNext.isVisible = heroItems.size > 1
+    }
+    private fun applyHeroPresentation(item: CatalogEntry) {
+        val data = heroPresentation
+        val title = data?.text?.title ?: item.media.title
+        val description = data?.text?.overview ?: item.overview
+        if (heroTitle.text.toString() != title) heroTitle.text = title
+        if (heroDescription.text.toString() != description.orEmpty()) heroDescription.text = description
+        heroDescription.isVisible = !description.isNullOrBlank()
+        val meta = listOfNotNull(data?.info?.rating?.takeIf { it in 0.1..10.0 }?.let { "★ " + String.format(resources.configuration.locales[0],"%.1f",it) },
+            item.media.year?.toString(),context.getString(when(item.media.kind) { TrackingKind.MOVIE -> R.string.movies; TrackingKind.ANIME -> R.string.anime; else -> R.string.tv_series }),
+            data?.info?.runtimeMinutes?.takeIf { it > 0 }?.let { context.getString(R.string.next_catalog_runtime,it) }).joinToString("  ·  ")
+        if (heroMetadata.text.toString() != meta) heroMetadata.text = meta
+        heroLogo.contentDescription = title
+        // A provider logo has no language tag. Prefer the localized text if the title differs.
+        updateHeroLogo(data?.info?.logoUrl?.takeIf { it.startsWith("https://") && title.equals(item.media.title,true) })
+    }
+    private fun updateHeroLogo(url: String?) {
+        if (!cinematic) return
+        if (heroLogoUrl == url) { heroTitle.isVisible = !heroLogo.isVisible; return }
+        heroLogoUrl = url
+        heroLogo.loadImage(null as String?)
+        heroLogo.setImageDrawable(null)
+        heroLogo.isVisible = false; heroTitle.isVisible = true
+        if (url != null) heroLogo.loadImage(url) {
+            size(dp(420),dp(80))
+            listener(onSuccess={ _,_ -> if (heroLogoUrl == url) { heroLogo.isVisible=true; heroTitle.isVisible=false } },
+                onError={ _,_ -> if (heroLogoUrl == url) { heroLogo.isVisible=false; heroTitle.isVisible=true } })
+        }
+    }
+    private fun updateHeroDots() {
+        if (dotCount == heroItems.size && dotIndex == heroIndex) return
+        if (dotCount != heroItems.size) {
+            dotCount = heroItems.size
+            heroDots.removeAllViews(); dotViews.clear()
+            repeat(dotCount) { dotViews.add(View(context).also { heroDots.addView(it,LinearLayout.LayoutParams(dp(6),dp(5)).apply { marginEnd=dp(5) }) }) }
+        }
+        dotIndex = heroIndex
+        dotViews.forEachIndexed { index, dot ->
+            dot.layoutParams = dot.layoutParams.apply { width=dp(if (index==heroIndex) 18 else 6) }
+            dot.background = GradientDrawable().apply { setColor(if (index==heroIndex) Color.WHITE else 0x66ffffff); cornerRadius=dp(4).toFloat() }
+        }
+        heroDots.isVisible = dotCount > 1
     }
     private inner class Shelf(title: Int, private val upcoming: Boolean, private val hideWhenEmpty: Boolean, private val grid: Boolean = false, private val resumeShelf: Boolean = false) {
         private var lastSubmitted: List<CatalogCard>? = null
         private var lastMessage: Int? = null
-        val heading = label(21f, fg, true).apply { setText(title); setPadding(0, dp(18), 0, dp(8)) }
-        val empty = label(14f, sub).apply { setPadding(0, dp(6), 0, dp(12)) }
+        val heading = label(if (cinematic) 19f else 21f, fg, true).apply { setText(title); setPadding(if (cinematic) contentInset else 0, dp(18), if (cinematic) contentInset else 0, dp(10)) }
+        val empty = label(14f, sub).apply { setPadding(if (cinematic) contentInset else 0, dp(6), if (cinematic) contentInset else 0, dp(12)) }
         val adapter = CardAdapter(upcoming, grid, resumeShelf)
         val recycler = RecyclerView(context).apply {
             layoutManager = if (grid) GridLayoutManager(context, 1) else LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
@@ -299,6 +464,7 @@ class CatalogPage(
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             clipChildren = false
+            if (cinematic) setPadding(contentInset-dp(3),0,contentInset-dp(3),0)
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             itemAnimator = null
             setHasFixedSize(!grid)
@@ -342,7 +508,7 @@ class CatalogPage(
         state = newState
         val source = state.providerName?.let { context.getString(R.string.next_catalog_data_from, it) } ?: context.getString(R.string.next_catalog_local_only)
         if (sourceLabel.text.toString() != source) sourceLabel.text = source
-        filterButtons.forEach { (kind, view) -> view.isSelected = kindFilter == kind; view.alpha = if (kindFilter == kind) 1f else .7f }
+        filterButtons.forEach { (kind, view) -> view.isSelected = kindFilter == kind; view.alpha = if (wideTv || kindFilter == kind) 1f else .7f }
         fun entries(section: CatalogSection): List<CatalogCard> {
             val items = state.sections[section].orEmpty()
             sectionCards[section]?.takeIf { it.entries === items && it.filter == kindFilter }?.let { return it.cards }
@@ -481,7 +647,7 @@ class CatalogPage(
                 orientation = LinearLayout.VERTICAL; isFocusable = true; isClickable = true
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 val width = if (grid) -1 else if (resumeShelf) dp(if (tv) 232 else 200) else dp(if (tv) 127 else 116)
-                layoutParams = RecyclerView.LayoutParams(width, if (grid) dp(if (tv) 242 else 234) else -1).apply { marginEnd = dp(7) }
+                layoutParams = RecyclerView.LayoutParams(width, if (grid) dp(if (tv) 242 else 234) else -1).apply { marginEnd = dp(if (cinematic && resumeShelf) 24 else 7) }
                 foreground = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.drawable.outline_drawable_less)
             }
             val image = ImageView(context).apply {

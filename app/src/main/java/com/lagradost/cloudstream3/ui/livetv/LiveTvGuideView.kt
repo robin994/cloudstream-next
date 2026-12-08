@@ -26,6 +26,10 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.ui.next.NextTvStyle
+import com.lagradost.cloudstream3.ui.settings.Globals.TV
+import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
+import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
 import com.lagradost.cloudstream3.utils.UIHelper.getResourceColor
 import java.text.SimpleDateFormat
@@ -149,6 +153,7 @@ internal class LiveTvGuideView(
             addState(intArrayOf(),shape(surface))
         }
         setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf()),intArrayOf(Color.BLACK,fg)))
+        if (wide && isLayout(TV or EMULATOR)) NextTvStyle.applyPill(this)
         setOnClickListener { action() }
     }
 

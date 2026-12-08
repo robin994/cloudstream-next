@@ -43,6 +43,7 @@
     <string name="next_search_sources">Sorgenti ricerca</string>
     <string name="next_source_actions">Azioni sorgente</string>
     <string name="next_browse_all">Tutti</string>
+    <string name="next_categories">Categorie</string>
     <string name="next_live">Live</string>
     <string name="next_audio_all">Tutti gli audio</string>
     <string name="next_audio_dub">Dub</string>
@@ -139,6 +140,9 @@
     <string name="next_catalog_no_match">Nessun titolo corrispondente nei risultati caricati. Prova un altro titolo o carica altri risultati.</string>
     <string name="next_catalog_details">Altre info</string>
     <string name="next_catalog_play">Riproduci</string>
+    <string name="next_hero_featured">IN EVIDENZA</string>
+    <string name="next_hero_resume">Continua a guardare</string>
+    <string name="next_hero_resume_episode">Continua episodio %d</string>
     <string name="next_catalog_episodes">Episodi</string>
     <string name="next_catalog_episode_selection">Stagione %1$d · Episodio %2$d</string>
     <string name="next_catalog_season_number">Stagione %d</string>
@@ -207,4 +211,5 @@
     <string name="next_cloud_percent">%1$d%% · Sincronizzato</string>
     <string name="next_cloud_remaining">%1$d%% · Circa %2$d min rimanenti · Sincronizzato</string>
     <string name="next_cloud_remove">Rimuovi da Continua a guardare sui dispositivi collegati</string>
+    <string name="next_open_settings_page">Vai alle impostazioni</string>
 </resources>
