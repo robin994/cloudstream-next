@@ -33,6 +33,7 @@ import com.lagradost.cloudstream3.tracking.TrackingTitle;
 import com.lagradost.cloudstream3.tracking.TrackingEvent;
 import com.lagradost.cloudstream3.tracking.PlaybackCheckpoint;
 import com.lagradost.cloudstream3.tracking.PlaybackCoordinateProvider;
+import com.lagradost.cloudstream3.tracking.PlaybackNextEpisodeProvider;
 import com.lagradost.cloudstream3.tracking.TrackingPhonePairing;
 import org.json.JSONObject;
 import java.util.List;
@@ -40,7 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class TraktTrackingProvider implements PlaybackCoordinateProvider, CatalogLocalizedEpisodeProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogTranslationProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
+final class TraktTrackingProvider implements PlaybackCoordinateProvider, PlaybackNextEpisodeProvider, CatalogLocalizedEpisodeProvider, CatalogLibraryProvider, CatalogMetadataProvider, CatalogTranslationProvider, CatalogFranchiseProvider, TrackingTasteProvider, CatalogTrailerProvider {
     private final TraktApi api=new TraktApi();
     private final TraktSession session;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -117,6 +118,9 @@ final class TraktTrackingProvider implements PlaybackCoordinateProvider, Catalog
     }
     @Override public List<PlaybackCheckpoint> playback(String profile,String binding,int limit){
         try{return api.playback(session.client(profile),boundAccess(profile,binding),limit);}catch(Exception e){throw new IllegalStateException("Trakt playback unavailable",e);}
+    }
+    @Override public List<PlaybackCheckpoint> nextEpisodes(String profile,String binding,int limit){
+        try{return api.nextEpisodes(session.client(profile),boundAccess(profile,binding),limit);}catch(Exception e){throw new IllegalStateException("Trakt Up Next unavailable",e);}
     }
     @Override public PlaybackCheckpoint resolvePlayback(String profile,String binding,PlaybackCheckpoint checkpoint,String title,Long aired){
         try{return api.resolvePlayback(session.client(profile),boundAccess(profile,binding),checkpoint,title,aired);}catch(Exception e){throw new IllegalStateException("Trakt episode resolution unavailable",e);}

@@ -105,6 +105,8 @@ Open a title to see its description, artwork, available trailers, related titles
 
 Connect the same tracking account on both devices, select it as the default in each corresponding local profile, and leave **Playback synchronization** enabled in **Settings > Tracking services**. It is enabled by default for a compatible connected account; explicit opt-outs are retained. The player sends supported new playback checkpoints and completion progress. Existing local history is not automatically uploaded; use the explicit history synchronization action if needed. Cross-device playback is experimental and may skip titles that cannot be matched reliably. The local library remains usable offline.
 
+With Trakt, Home and Library also include the next aired episodes from Up Next, derived from watched history, including externally imported history. These entries appear at 0% (Not started); an actual partial playback position for the same episode takes precedence. Up to 250 next episodes are loaded, with a five-minute cache refreshed on demand. Removing a history-derived entry hides that revision locally without deleting watched history. The Sources tab still uses local playback history.
+
 ### 5. Configure Live TV and the guide
 
 1. Install a compatible authorized live TV extension.

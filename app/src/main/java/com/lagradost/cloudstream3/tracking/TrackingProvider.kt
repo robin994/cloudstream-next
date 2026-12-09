@@ -35,3 +35,9 @@ interface PlaybackCoordinateProvider : PlaybackSyncProvider {
     fun resolvePlayback(profileId: String, accountKey: String, checkpoint: PlaybackCheckpoint,
                         episodeTitle: String?, firstAiredMs: Long?): PlaybackCheckpoint?
 }
+
+/** Read-only next episodes derived from watched history, distinct from real paused playback. */
+interface PlaybackNextEpisodeProvider : PlaybackSyncProvider {
+    /** Return provider-verified playable next episodes at 0%, with no playback remoteId. */
+    fun nextEpisodes(profileId: String, accountKey: String, limit: Int): List<PlaybackCheckpoint>
+}

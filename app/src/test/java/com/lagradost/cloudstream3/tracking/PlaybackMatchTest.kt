@@ -38,4 +38,17 @@ class PlaybackMatchTest {
         assertFalse(PlaybackMatch.sameEpisode(absolute,absolute.copy(episode=753)))
         assertFalse(PlaybackMatch.sameEpisode(absolute,absolute.copy(season=1)))
     }
+    @Test fun upNextMergesWithRealPlaybackWithoutOverwritingPartialProgress() {
+        val show=movie.copy(kind=TrackingKind.SHOW)
+        val next=PlaybackCheckpoint(show,2,1,0.0,10000L)
+        val paused=next.copy(percent=45.0,updatedAtMs=7000L,remoteId="123")
+        assertEquals(listOf(paused),PlaybackMatch.mergeRemote(listOf(paused),listOf(next)))
+        val oldEpisode=paused.copy(season=1,episode=10,updatedAtMs=5000L)
+        assertEquals(listOf(next),PlaybackMatch.mergeRemote(listOf(oldEpisode),listOf(next)))
+        val laterPause=oldEpisode.copy(updatedAtMs=11000L)
+        assertEquals(listOf(laterPause),PlaybackMatch.mergeRemote(listOf(laterPause),listOf(next)))
+        val other=next.copy(media=show.copy(ids=mapOf("trakt" to "999")))
+        assertEquals(setOf(paused,other),PlaybackMatch.mergeRemote(listOf(paused),listOf(next,other)).toSet())
+    }
+
 }

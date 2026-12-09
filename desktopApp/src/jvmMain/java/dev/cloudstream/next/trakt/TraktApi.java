@@ -718,7 +718,7 @@ final class TraktApi {
             }
         } catch(Exception ignored) {}
         try {
-            for(JSONObject row:collectionPages(client,token,"/sync/watched/shows?extended=full,progress",limit)) {
+            for(JSONObject row:collectionPages(client,token,"/sync/watched/shows?extended=progress",limit)) {
                 JSONObject show=row.optJSONObject("show");CatalogEntry item=entry(show,TrackingKind.SHOW,null,null);if(item==null)continue;
                 int watched=watchedEpisodes(row),aired=show.optInt("aired_episodes",0);
                 if(watched==0)continue;
@@ -763,6 +763,42 @@ final class TraktApi {
             if(rows.length()==0||(reply.pages>0&&page>=reply.pages)||(reply.pages<0&&rows.length()<50))break;
         }
         result.sort((a,b)->Long.compare(b.getUpdatedAtMs(),a.getUpdatedAtMs()));return result;
+    }
+    /** Up Next is derived from watched history, not a saved scrobble. Never assign a playback ID. */
+    static List<PlaybackCheckpoint> readNextEpisodes(JSONArray rows, int limit, long now) {
+        List<PlaybackCheckpoint> result=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<rows.length()&&result.size()<limit;i++) {
+            JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+            JSONObject progress=row.optJSONObject("progress");if(progress==null||progress.optInt("completed",0)<=0)continue;
+            JSONObject next=progress.optJSONObject("next_episode");if(next==null)continue;
+            int season=next.optInt("season",-1),number=next.optInt("number",0);
+            long at=parseTime(progress.optString("last_watched_at","")),aired=parseTime(next.optString("first_aired",""));
+            // No specials, guessed episode coordinates, unwatched shows or unaired episodes.
+            if(season<=0||number<=0||at<=0||aired<=0||aired>now)continue;
+            CatalogEntry art=entry(row.optJSONObject("show"),TrackingKind.SHOW,null,null);if(art==null)continue;
+            String id=art.getMedia().getIds().get("trakt");if(id==null||!id.matches("[1-9][0-9]*")||!seen.add(id))continue;
+            int runtime=next.optInt("runtime",0);String shot=image(next,"screenshot");
+            result.add(new PlaybackCheckpoint(art.getMedia(),season,number,0.0,at,runtime>0?runtime*60000L:null,null,shot==null?art.getBackdropUrl():shot));
+        }
+        return result;
+    }
+    List<PlaybackCheckpoint> nextEpisodes(String client,String token,int limit)throws Exception {
+        int max=Math.max(1,Math.min(250,limit));Map<String,PlaybackCheckpoint> points=new LinkedHashMap<>();
+        long now=System.currentTimeMillis();
+        for(int page=1;page<=10&&points.size()<max;page++) {
+            Reply reply=api("/sync/progress/up_next?extended=full&limit=100&page="+page,client,token,null);
+            JSONArray rows=reply.array();
+            for(PlaybackCheckpoint point:readNextEpisodes(rows,100,now)) {
+                String id=point.getMedia().getIds().get("trakt");PlaybackCheckpoint previous=points.get(id);
+                if(previous==null||point.getUpdatedAtMs()>previous.getUpdatedAtMs())points.put(id,point);
+            }
+            // Pagination headers take precedence over a partially populated page.
+            if(rows.length()==0||(reply.pages>0&&page>=reply.pages)||(reply.pages<0&&rows.length()<100))break;
+        }
+        List<PlaybackCheckpoint> result=new ArrayList<>(points.values());
+        result.sort((a,b)->Long.compare(b.getUpdatedAtMs(),a.getUpdatedAtMs()));
+        return new ArrayList<>(result.subList(0,Math.min(max,result.size())));
     }
     private static JSONObject playbackIds(TrackingTitle media)throws Exception {
         JSONObject ids=new JSONObject();

@@ -69,8 +69,8 @@ compileSdk = "36"
 compileSdkMinor = "1"
 targetSdk = "36"
 
-versionCode = "79"
-versionName = "0.15.1-alpha"
+versionCode = "80"
+versionName = "0.15.2-alpha"
 
 [libraries]
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }

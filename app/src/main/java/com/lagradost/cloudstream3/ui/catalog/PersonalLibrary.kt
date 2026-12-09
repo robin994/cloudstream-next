@@ -104,7 +104,10 @@ internal class PersonalLibrary(private val state: CatalogState, private val stor
             val index = local.indexOfFirst { (_,known,_) -> known != null && PlaybackMatch.sameMedia(known.media,point.media) }
             if (index >= 0) {
                 val known = local[index].second ?: continue
-                if (PlaybackMatch.newer(point,known)) local[index] = Triple(cloudCard(point),point,point.updatedAtMs)
+                // A history suggestion at 0% must not erase a real local position in the same episode.
+                val suggested=point.remoteId==null && point.percent==0.0
+                if (!(suggested && known.percent>0.0 && PlaybackMatch.sameEpisode(point,known)) && PlaybackMatch.newer(point,known))
+                    local[index] = Triple(cloudCard(point),point,point.updatedAtMs)
             } else local.add(Triple(cloudCard(point),point,point.updatedAtMs))
         }
         unique(local.sortedByDescending { it.third }.map { it.first })

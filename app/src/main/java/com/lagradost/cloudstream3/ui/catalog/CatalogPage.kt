@@ -739,7 +739,7 @@ class CatalogPage(
             }
             holder.itemView.setOnLongClickListener {
                 if (cloud != null) {
-                    AlertDialog.Builder(context).setTitle(card.title).setItems(arrayOf(context.getString(R.string.next_cloud_remove))) { _, _ ->
+                    AlertDialog.Builder(context).setTitle(card.title).setItems(arrayOf(context.getString(if (cloud.remoteId == null && cloud.percent == 0.0) R.string.next_resume_remove else R.string.next_cloud_remove))) { _, _ ->
                         if (DataStoreHelper.currentAccount == state.profile) {
                             com.lagradost.cloudstream3.tracking.PlaybackSync.dismiss(state.profile,cloud)
                             changed()

@@ -22,6 +22,19 @@ internal object PlaybackMatch {
         (a.media.kind == TrackingKind.MOVIE || a.episode != null && a.episode == b.episode && a.season == b.season)
     fun newer(remote: PlaybackCheckpoint,local: PlaybackCheckpoint): Boolean = remote.updatedAtMs > local.updatedAtMs + 2_000L &&
         (!sameEpisode(remote,local) || abs(remote.percent-local.percent) >= .3)
+    /** A history-derived next episode cannot overwrite an actual paused position for that episode. */
+    fun mergeRemote(paused: List<PlaybackCheckpoint>, next: List<PlaybackCheckpoint>): List<PlaybackCheckpoint> {
+        val result=paused.sortedByDescending { it.updatedAtMs }.toMutableList()
+        for (point in next.sortedByDescending { it.updatedAtMs }) {
+            if (point.media.kind == TrackingKind.MOVIE || point.season == null || point.episode == null || point.percent != 0.0 || point.remoteId != null) continue
+            val matching=result.filter { sameMedia(it.media,point.media) }
+            if (matching.any { sameEpisode(it,point) && (it.percent>0.0 || it.remoteId!=null) }) continue
+            if (matching.any { it.updatedAtMs >= point.updatedAtMs }) continue
+            result.removeAll { sameMedia(it.media,point.media) }
+            result.add(point)
+        }
+        return result.sortedByDescending { it.updatedAtMs }
+    }
     fun position(percent: Double,duration: Long): Long? = if (percent.isFinite() && percent in 0.0..<100.0 && duration >= 30_000L) (duration.toDouble()*percent/100).roundToLong().coerceIn(0,duration) else null
     fun checkpointPercent(position: Long,duration: Long): Double =
         (position.toDouble()/duration*100).coerceIn(0.0,100.0).let { if (it < 1.0) 0.0 else it }
@@ -37,6 +50,8 @@ internal object PlaybackSync {
                               val episodeTitle: String? = null,val firstAiredMs: Long? = null,val afterEventId: String? = null,val afterEventTime: Long? = null)
     private data class Snapshot(val items: List<PlaybackCheckpoint>,val fetchedAt: Long)
     private val cache = java.util.concurrent.ConcurrentHashMap<String,Snapshot>()
+    private val nextCache = java.util.concurrent.ConcurrentHashMap<String,List<PlaybackCheckpoint>>()
+    private val nextDue = java.util.concurrent.ConcurrentHashMap<String,Long>()
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private val scheduled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -50,7 +65,7 @@ internal object PlaybackSync {
     fun enable(profile: String,provider: PlaybackSyncProvider,value: Boolean) {
         val session=session(profile,provider) ?: return
         setKey("${session.path}/enabled",value)
-        if (!value) { setKey("${session.path}/queue",emptyArray<Queued>()); cache.remove(session.path) }
+        if (!value) { setKey("${session.path}/queue",emptyArray<Queued>()); cache.remove(session.path); nextCache.remove(session.path); nextDue.remove(session.path) }
         PersonalLibraryChanges.notifyChanged()
         TrackingRegistry.providers.changed()
         if (value) request(session)
@@ -110,14 +125,27 @@ internal object PlaybackSync {
         }
         request(s)
     }
+    private fun hiddenNext(s: Session) = getKey<Array<PlaybackCheckpoint>>("${s.path}/hidden_next")?.toList().orEmpty()
     fun dismiss(profile: String,checkpoint: PlaybackCheckpoint) {
         val s=active(profile) ?: return
+        if (checkpoint.remoteId == null && checkpoint.percent == 0.0) {
+            // Up Next has no server-side playback record to delete. Hide this revision locally.
+            synchronized(this) {
+                val hidden=hiddenNext(s).filterNot { PlaybackMatch.sameEpisode(it,checkpoint) }
+                setKey("${s.path}/hidden_next",(listOf(checkpoint.copy(updatedAtMs=System.currentTimeMillis()))+hidden).take(500).toTypedArray())
+            }
+            PersonalLibraryChanges.notifyChanged()
+            return
+        }
         put(s,Queued(checkpoint.copy(updatedAtMs=System.currentTimeMillis()),remove=true)); PersonalLibraryChanges.notifyChanged(); request(s)
     }
     fun snapshot(profile: String): List<PlaybackCheckpoint> {
         val s=active(profile) ?: return emptyList()
         val local=queue(s)
-        return cache[s.path]?.items.orEmpty().filter { remote ->
+        val hidden=hiddenNext(s)
+        val merged=PlaybackMatch.mergeRemote(cache[s.path]?.items.orEmpty(),nextCache[s.path].orEmpty())
+        return merged.filter { remote ->
+            hidden.none { remote.remoteId == null && PlaybackMatch.sameEpisode(it,remote) && it.updatedAtMs>=remote.updatedAtMs } &&
             local.none { it.remove && PlaybackMatch.sameEpisode(it.checkpoint,remote) && it.checkpoint.updatedAtMs>=remote.updatedAtMs ||
                 it.checkpoint.percent>=NEXT_WATCH_EPISODE_PERCENTAGE && PlaybackMatch.sameEpisode(it.checkpoint,remote) && it.checkpoint.updatedAtMs>=remote.updatedAtMs }
         }
@@ -126,8 +154,24 @@ internal object PlaybackSync {
     private fun request(s: Session) {
         if (!scheduled.add(s.path)) return
         scope.launch {
-            try { refresh(s) } finally { scheduled.remove(s.path) }
+            try { refresh(s); refreshNext(s) } finally { scheduled.remove(s.path) }
         }
+    }
+    private fun refreshNext(s: Session) {
+        val provider=s.provider as? PlaybackNextEpisodeProvider ?: return
+        if (!valid(s)) return
+        val now=android.os.SystemClock.elapsedRealtime()
+        if ((nextDue[s.path] ?: 0L)>now) return
+        // Read independently of checkpoint writes. Retain the last valid list on API failure.
+        nextDue[s.path]=now+60_000L
+        try {
+            val items=provider.nextEpisodes(s.identity,s.binding,250)
+            if (!valid(s)) return
+            val previous=nextCache.put(s.path,items)
+            nextDue[s.path]=android.os.SystemClock.elapsedRealtime()+5*60_000L
+            if (previous!=items) PersonalLibraryChanges.notifyChanged()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { android.util.Log.w("NextPlaybackSync","Up Next refresh failed: ${e.javaClass.simpleName}") }
     }
     /** Pull before push so a stale offline checkpoint cannot overwrite a newer paused position. */
     private suspend fun refresh(s: Session) = mutex.withLock {
@@ -170,7 +214,10 @@ internal object PlaybackSync {
                 catch (e: Exception) { android.util.Log.w("NextPlaybackSync","Checkpoint upload failed: ${e.javaClass.simpleName}"); false }
                 if (!valid(s)) return@withLock
                 if (accepted) {
-                    if (completed && !record.remove && event!=null) TrackingJournal.acknowledge(s.profile,s.provider,event)
+                    if (completed && !record.remove) {
+                        nextDue.remove(s.path)
+                        if (event!=null) TrackingJournal.acknowledge(s.profile,s.provider,event)
+                    }
                     acknowledge(s,record); wrote=true
                     if (record.remove || completed) remote=remote.filterNot { PlaybackMatch.sameEpisode(it,checkpoint) }
                 } else android.util.Log.w("NextPlaybackSync","Checkpoint not accepted; kept for retry")
