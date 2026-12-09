@@ -1,5 +1,9 @@
 package com.lagradost.cloudstream3.ui.catalog
 
+import com.lagradost.cloudstream3.newAnimeLoadResponse
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
+import com.lagradost.cloudstream3.newEpisode
+import com.lagradost.cloudstream3.ui.result.getId
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -156,6 +160,74 @@ class CatalogFallbackInstrumentedTest {
             assertEquals(0, searches); assertEquals(page.url, result.second.page.url)
             assertEquals(result.second.episodes.single().id, CatalogPlaybackGenerator(resolver, result.first, result.second).getId(0))
         } finally { APIHolder.apis = oldApis; APIHolder.apiMap = null }
+    }
+
+    @Test fun localResumeKeepsSavedIdWithStaleAudioAndMixedEpisodeNumbers() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val oldApis=APIHolder.apis
+        val fixture=object: MainAPI() {
+            override var name="FixtureNativeResume"
+            override var mainUrl="https://native.invalid"
+            override val supportedTypes=setOf(TvType.Anime)
+        }
+        try {
+            APIHolder.apis=atomicListOf<MainAPI>(fixture); APIHolder.apiMap=null
+            val page=fixture.newAnimeLoadResponse("Native fixture","https://native.invalid/anime",TvType.Anime) {
+                episodes[com.lagradost.cloudstream3.DubStatus.Subbed]=listOf(
+                    fixture.newEpisode("https://native.invalid/sub1") { season=2; episode=11 },
+                    fixture.newEpisode("https://native.invalid/sub2") { season=2 },
+                    fixture.newEpisode("https://native.invalid/sub3") { season=2; episode=13 })
+                episodes[com.lagradost.cloudstream3.DubStatus.Dubbed]=listOf(
+                    fixture.newEpisode("https://native.invalid/dub1") { season=2; episode=11 },
+                    fixture.newEpisode("https://native.invalid/dub2") { season=2 },
+                    fixture.newEpisode("https://native.invalid/dub3") { season=2; episode=13 })
+            }
+            val target=TrackingTitle(page.name,TrackingKind.ANIME,2025,emptyMap())
+            val parent=page.getId()
+            val id=parent+2+1_000_000+20_000
+            val saved=CatalogNativeResume(parent,id,2,2)
+            val coordinates=CatalogCoordinates(2,2,com.lagradost.cloudstream3.DubStatus.Subbed)
+            val resolver=CatalogResolver(context,target,knownPage=page)
+            val result=requireNotNull(resolver.first(coordinates,saved) {})
+            assertEquals(com.lagradost.cloudstream3.DubStatus.Dubbed,result.second.audio)
+            assertEquals(id,result.second.episodes[result.second.selectedIndex].id)
+            assertEquals(2,result.second.episodes[result.second.selectedIndex].episode)
+            val repeated=requireNotNull(resolver.resolve(result.first,CatalogCoordinates(2,2,result.second.audio),origin=page))
+            assertEquals(id,repeated.episodes[repeated.selectedIndex].id)
+            assertNull(CatalogPlaybackMatch.episodes(page,target,coordinates,emptySet(),nativeResume=saved.copy(parentId=parent+1)))
+            assertNull(CatalogPlaybackMatch.episodes(page,target,coordinates,emptySet(),nativeResume=saved.copy(episode=13)))
+            assertNull(CatalogPlaybackMatch.episodes(page,target,coordinates,emptySet(),nativeResume=saved.copy(episodeId=id+999,episode=null)))
+            // Manual audio selection remains explicit, even when a local checkpoint exists.
+            val manual=requireNotNull(CatalogPlaybackMatch.episodes(page,target,coordinates,emptySet(),nativeNumbering=true))
+            assertEquals(com.lagradost.cloudstream3.DubStatus.Subbed,manual.audio)
+            assertNotEquals(id,manual.episodes[manual.selectedIndex].id)
+            // Never infer a partial native numbering when resolving an unrelated catalog page.
+            assertNull(CatalogPlaybackMatch.episodes(page,target,coordinates,emptySet()))
+        } finally { APIHolder.apis=oldApis; APIHolder.apiMap=null }
+    }
+
+    @Test fun localSeriesResumeKeepsLegacyPositionalIdWhenEpisodeNumberIsMissing() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val oldApis=APIHolder.apis
+        val fixture=object: MainAPI() {
+            override var name="FixtureSeriesResume"
+            override var mainUrl="https://series.invalid"
+            override val supportedTypes=setOf(TvType.TvSeries)
+        }
+        try {
+            APIHolder.apis=atomicListOf<MainAPI>(fixture); APIHolder.apiMap=null
+            val page=fixture.newTvSeriesLoadResponse("Series fixture","https://series.invalid/show",TvType.TvSeries,listOf(
+                fixture.newEpisode("https://series.invalid/unnumbered") { season=3 },
+                fixture.newEpisode("https://series.invalid/numbered") { season=3; episode=8 }))
+            val target=TrackingTitle(page.name,TrackingKind.SHOW,2025,emptyMap())
+            val parent=page.getId()
+            val saved=CatalogNativeResume(parent,parent+300_002,3,1)
+            val resolver=CatalogResolver(context,target,knownPage=page)
+            val result=requireNotNull(resolver.first(CatalogCoordinates(3,1),saved) {})
+            assertEquals(saved.episodeId,result.second.episodes[result.second.selectedIndex].id)
+            assertEquals(1,result.second.episodes[result.second.selectedIndex].episode)
+            assertEquals(listOf(1,8),result.second.episodes.map { it.episode })
+        } finally { APIHolder.apis=oldApis; APIHolder.apiMap=null }
     }
 
 }

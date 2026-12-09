@@ -60,6 +60,11 @@ object CatalogPlaybackPreferences {
 
 data class CatalogCoordinates(val season: Int = 1, val episode: Int = 1, val audio: DubStatus? = null)
 data class CatalogEpisodeHint(val titles: List<String> = emptyList(), val aired: Long? = null)
+/** A provider-native saved episode identity, valid only for the original loaded page. */
+data class CatalogNativeResume(val parentId: Int, val episodeId: Int, val season: Int?, val episode: Int?) {
+    fun agreesWith(item: ResultEpisode): Boolean = (season == null || season == (item.season ?: 1)) &&
+        (episode == null || episode == item.episode)
+}
 
 data class CatalogResolved(val page: LoadResponse, val episodes: List<ResultEpisode>, val selectedIndex: Int, val audio: DubStatus)
 
@@ -88,8 +93,16 @@ object CatalogPlaybackMatch {
     fun coordinate(expected: CatalogCoordinates, season: Int?, episode: Int, audio: DubStatus): Boolean =
         expected.season == (season ?: 1) && expected.episode == episode && (expected.audio == null || expected.audio == audio)
 
-    fun episodes(page: LoadResponse, target: TrackingTitle, coordinates: CatalogCoordinates, preferredAudio: Set<DubStatus>, fillerCoordinates: Set<Pair<Int,Int>> = emptySet()): CatalogResolved? {
+    /** The native display and player use the same ordering as the legacy result page. */
+    internal fun nativeNumbered(page: LoadResponse, raw: List<Episode>): List<Pair<Episode,Int>> {
+        val ordered = if (page is TvSeriesLoadResponse) raw.sortedBy { (it.season?.times(10_000) ?: 0) + (it.episode ?: 0) } else raw
+        return ordered.mapIndexed { index, episode -> episode to (episode.episode ?: index+1) }
+    }
+
+    fun episodes(page: LoadResponse, target: TrackingTitle, coordinates: CatalogCoordinates, preferredAudio: Set<DubStatus>,
+                 fillerCoordinates: Set<Pair<Int,Int>> = emptySet(), nativeNumbering: Boolean = false, nativeResume: CatalogNativeResume? = null): CatalogResolved? {
         val mainId = page.getId()
+        if (nativeResume != null && nativeResume.parentId != mainId) return null
         if (target.kind == TrackingKind.MOVIE) {
             val movie = page as? MovieLoadResponse ?: return null
             if (movie.dataUrl.isBlank()) return null
@@ -100,12 +113,13 @@ object CatalogPlaybackMatch {
             val series = page as? TvSeriesLoadResponse
             val anime = page as? AnimeLoadResponse
             val seasonNames = series?.seasonNames ?: anime?.seasonNames
-            val ordered = if (series != null) raw.sortedBy { (it.season?.times(10_000) ?: 0) + (it.episode ?: 0) } else raw
-            val noNumbering = ordered.all { it.episode == null && it.season == null }
-            // Never infer numbering when only some episodes or seasons are missing coordinates.
-            return ordered.mapIndexedNotNull { index, ep ->
-                val number = ep.episode ?: if (noNumbering) index + 1 else return@mapIndexedNotNull null
-                if (ep.data.isBlank() || number < 1) return@mapIndexedNotNull null
+            val noNumbering = raw.all { it.episode == null && it.season == null }
+            // Positional IDs are safe only within the exact native page (legacy local history).
+            // Never use inferred numbers to match two different regional catalogs.
+            val native = nativeNumbering || nativeResume != null
+            return nativeNumbered(page,raw).mapIndexedNotNull { index, (ep,number) ->
+                if (ep.episode == null && !native && !noNumbering) return@mapIndexedNotNull null
+                if (ep.data.isBlank() || number < 0 || (!native && number == 0)) return@mapIndexedNotNull null
                 val season = seasonNames?.firstOrNull { it.season == ep.season }
                 val id = if (anime != null) mainId + number + audio.id * 1_000_000 + (ep.season?.times(10_000) ?: 0)
                     else mainId + (ep.season?.times(100_000) ?: 0) + number + 1
@@ -122,9 +136,18 @@ object CatalogPlaybackMatch {
             is TvSeriesLoadResponse -> listOf(DubStatus.None to page.episodes)
             else -> emptyList()
         }
-        for ((audio, raw) in variants) {
+        // The saved ID includes the source's audio variant. A stale preference must not hide it.
+        val lists = variants.map { (audio,raw) -> audio to build(raw,audio) }
+        if (nativeResume != null) {
+            val exact = lists.flatMap { (audio,list) -> list.mapIndexedNotNull { index,item ->
+                if (item.id == nativeResume.episodeId) CatalogResolved(page,list,index,audio) else null
+            } }
+            if (exact.isNotEmpty()) return exact.singleOrNull()?.takeIf { nativeResume.agreesWith(it.episodes[it.selectedIndex]) }
+            // Missing/renumbered IDs may use the saved explicit coordinate, but never default to E1.
+            if (nativeResume.episode == null) return null
+        }
+        for ((audio, list) in lists) {
             if (coordinates.audio != null && coordinates.audio != audio) continue
-            val list = build(raw, audio)
             val index = list.indexOfFirst { coordinate(coordinates, it.season, it.episode, audio) }
             if (index >= 0) return CatalogResolved(page, list, index, audio)
         }
@@ -164,7 +187,7 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
     private fun available(name: String): MainAPI? = APIHolder.getApiFromNameNull(name)?.takeIf { api ->
         active() && eligible.any { it === api } && (api.name == knownPage?.apiName || CatalogPlaybackPreferences.eligible(context).any { it === api })
     }
-    suspend fun resolve(index: Int, coordinates: CatalogCoordinates, origin: LoadResponse? = knownPage, hint: CatalogEpisodeHint = trackerEpisodeHint): CatalogResolved? {
+    suspend fun resolve(index: Int, coordinates: CatalogCoordinates, origin: LoadResponse? = knownPage, hint: CatalogEpisodeHint = trackerEpisodeHint, nativeResume: CatalogNativeResume? = null): CatalogResolved? {
         currentCoroutineContext().ensureActive()
         val name = names.getOrNull(index) ?: return null
         val api = available(name) ?: return null
@@ -227,7 +250,7 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
         currentCoroutineContext().ensureActive()
         if (available(name) == null) return null
         if (candidatesForSource.size > 1 && candidatesForSource.any { it !is AnimeLoadResponse }) return null
-        val results = candidatesForSource.mapNotNull { page -> resolvePage(page,coordinates,origin,hint) }
+        val results = candidatesForSource.mapNotNull { page -> resolvePage(page,coordinates,origin,hint,nativeResume) }
         if (available(name) == null) return null
         if (results.size <= 1) return results.singleOrNull()
         // Prefer the actual originating page when the player advances. For a
@@ -239,16 +262,17 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
         return (subbed.ifEmpty { preferred }).singleOrNull()
     }
 
-    private suspend fun resolvePage(page: LoadResponse, coordinates: CatalogCoordinates, origin: LoadResponse?, hint: CatalogEpisodeHint): CatalogResolved? {
+    private suspend fun resolvePage(page: LoadResponse, coordinates: CatalogCoordinates, origin: LoadResponse?, hint: CatalogEpisodeHint, nativeResume: CatalogNativeResume?): CatalogResolved? {
+        val samePage = origin != null && origin.apiName == page.apiName && origin.uniqueUrl == page.uniqueUrl
+        val saved = nativeResume?.takeIf { samePage && it.parentId == page.getId() }
         if (target.kind == TrackingKind.MOVIE || page !is AnimeLoadResponse) {
             // A native anime episode must not be interpreted as a different series' season-relative episode.
             if (origin is AnimeLoadResponse && page !is AnimeLoadResponse && target.kind != TrackingKind.MOVIE) return null
-            return CatalogPlaybackMatch.episodes(page,target,coordinates,audio)
+            return CatalogPlaybackMatch.episodes(page,target,coordinates,audio,nativeNumbering=samePage,nativeResume=saved)
         }
-        val samePage = origin != null && origin.apiName == page.apiName && origin.uniqueUrl == page.uniqueUrl
         if (samePage) {
             val fillers = (if (page === knownPage) knownFillers else emptySet()) + AnimeEpisodeIdentity.fillers(page,allowNetwork=false)
-            return CatalogPlaybackMatch.episodes(page,target,coordinates,audio,fillers)
+            return CatalogPlaybackMatch.episodes(page,target,coordinates,audio,fillers,nativeNumbering=true,nativeResume=saved)
         }
         val destination = order(page)
         val canonical = if (origin is AnimeLoadResponse) {
@@ -262,12 +286,14 @@ class CatalogResolver(context: Context, val target: TrackingTitle, private val a
         return CatalogPlaybackMatch.episodes(page,target,native,audio,fillers)
     }
 
-    suspend fun first(coordinates: CatalogCoordinates, checking: (String) -> Unit): Pair<Int, CatalogResolved>? {
+    suspend fun first(coordinates: CatalogCoordinates, nativeResume: CatalogNativeResume? = null, checking: (String) -> Unit): Pair<Int, CatalogResolved>? {
         for (index in names.indices) {
             if (!active()) return null
             checking(names[index])
-            val resolved = try { resolve(index, coordinates) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val resolved = try { resolve(index, coordinates, nativeResume=nativeResume) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (resolved != null) return index to resolved
+            // Without a known episode number an opaque source ID cannot be mapped to another provider.
+            if (nativeResume != null && nativeResume.episode == null) return null
         }
         return null
     }

@@ -187,6 +187,7 @@ class CatalogDetailFragment : Fragment() {
     private var seasonPage = 0
     private var visibleSeason: Int? = null
     private var episodeLoading = false
+    private var preferSavedResume = true
     private var play: TextView? = null
     private var selection: TextView? = null
     private var save: TextView? = null
@@ -303,11 +304,12 @@ class CatalogDetailFragment : Fragment() {
             overviewExpanded = data.getBoolean("overviewExpanded")
             coordinates = CatalogCoordinates(data.getInt("season", 1), data.getInt("episode", 1), data.getString("audio")?.let { runCatching { DubStatus.valueOf(it) }.getOrNull() })
             episodeTitle = data.getString("episodeTitle"); selectionChanged = data.getBoolean("selectionChanged")
+            preferSavedResume = data.getBoolean("preferSavedResume",true)
             visibleSeason = data.getInt("visibleEpisodeSeason").takeIf { data.containsKey("visibleEpisodeSeason") }
             seasonPage = data.getInt("visibleEpisodePage", 0)
         }
         if (savedInstanceState == null && arguments?.containsKey("resumeId") == true && !selectionChanged) {
-            coordinates = CatalogCoordinates(arguments?.getInt("resumeSeason",1) ?: 1, (arguments?.getInt("resumeEpisode",1) ?: 1).coerceAtLeast(1), arguments?.getInt("sourceParent")?.let(DataStoreHelper::getDub))
+            coordinates = CatalogCoordinates(arguments?.getInt("resumeSeason",1) ?: 1, (arguments?.getInt("resumeEpisode",1) ?: 1).coerceAtLeast(0), arguments?.getInt("sourceParent")?.let(DataStoreHelper::getDub))
             selectionChanged = true
         }
         if (savedInstanceState == null && arguments?.containsKey("cloudResumePercent") == true && validCloudResume()) {
@@ -627,6 +629,7 @@ class CatalogDetailFragment : Fragment() {
         AlertDialog.Builder(requireContext()).setTitle(R.string.next_catalog_source_selected_title).setItems(choices.map { it.getString("api").orEmpty() }.toTypedArray()) { _, which ->
             val source = choices[which]
             arguments?.putString("sourceApi", source.getString("api")); arguments?.putString("sourceUrl", source.getString("url"))
+            preferSavedResume = false
             arguments?.putBoolean("autoResume", false); arguments?.remove("resumeId"); arguments?.remove("sourceParent")
             sourceJob?.cancel(); sourceJob = null; sourcePage = null; infoJob?.cancel(); infoJob = null; info = null; localizedDetail = null; episodeJob?.cancel(); episodes = null; resetEpisodeMetadata()
             stopPreview(); previewMedia = null; previewCandidates = emptyList(); previewAttempted = false; loadSource()
@@ -657,7 +660,7 @@ class CatalogDetailFragment : Fragment() {
                 entry = existing.copy(media = canonical, backdropUrl = page.backgroundPosterUrl ?: existing.backdropUrl, overview = page.plot ?: existing.overview)
                 val saved = DataStoreHelper.getLastWatched(page.getId())
                 if (!selectionChanged && saved != null) {
-                    coordinates = CatalogCoordinates(saved.season ?: 1, saved.episode?.coerceAtLeast(1) ?: 1, DataStoreHelper.getDub(page.getId())); selectionChanged = true
+                    coordinates = CatalogCoordinates(saved.season ?: 1, saved.episode?.coerceAtLeast(0) ?: 1, DataStoreHelper.getDub(page.getId())); selectionChanged = true
                 }
                 if (canonical.kind != TrackingKind.MOVIE) {
                     populateSourceEpisodes(page)
@@ -681,9 +684,13 @@ class CatalogDetailFragment : Fragment() {
             is AnimeLoadResponse -> page.episodes.values.flatten()
             else -> emptyList()
         }
-        val allUnnumbered = raw.all { it.episode == null }
-        val local = raw.mapIndexedNotNull { index, ep ->
-            val number = ep.episode ?: if (allUnnumbered) index+1 else return@mapIndexedNotNull null
+        // Match the native player's numbering, including partially numbered provider responses.
+        val numbered = when (page) {
+            is AnimeLoadResponse -> page.episodes.values.flatMap { CatalogPlaybackMatch.nativeNumbered(page,it) }
+            else -> CatalogPlaybackMatch.nativeNumbered(page,raw)
+        }
+        val local = numbered.mapNotNull { (ep,number) ->
+            if (number < 0 || ep.data.isBlank()) return@mapNotNull null
             CatalogEpisodeMetadata(ep.season ?: 1,number,ep.name,ep.description,ep.posterUrl,
                 ep.runTime?.takeIf { it > 0 }?.let { ((it+59)/60).coerceAtLeast(1) },ep.score?.toDouble(),ep.date)
         }
@@ -744,7 +751,7 @@ class CatalogDetailFragment : Fragment() {
         val values = listOf(null, DubStatus.Subbed, DubStatus.Dubbed)
         AlertDialog.Builder(requireContext()).setTitle(R.string.next_audio_all)
             .setSingleChoiceItems(arrayOf(getString(R.string.next_audio_all), getString(R.string.next_audio_sub), getString(R.string.next_audio_dub)), values.indexOf(coordinates.audio).coerceAtLeast(0)) { dialog, index ->
-                coordinates = coordinates.copy(audio = values[index]); selectionChanged = true; updateActions(); dialog.dismiss()
+                coordinates = coordinates.copy(audio = values[index]); preferSavedResume = false; selectionChanged = true; updateActions(); dialog.dismiss()
             }.setNegativeButton(android.R.string.cancel, null).show()
     }
     private fun chooseEpisodes() {
@@ -1020,7 +1027,7 @@ class CatalogDetailFragment : Fragment() {
                     if (playback?.isActive == true) return@setOnClickListener
                     coordinates = coordinates.copy(season = episode.season, episode = episode.episode)
                     // Playback matching keeps the original title and explicit numbering, not the translated display name.
-                    episodeTitle = episode.title; selectionChanged = true; updateActions(); startPlayback()
+                    episodeTitle = episode.title; preferSavedResume = false; selectionChanged = true; updateActions(); startPlayback()
                 }
             }
             val thumbnail = ImageView(requireContext()).apply {
@@ -1054,7 +1061,7 @@ class CatalogDetailFragment : Fragment() {
         val season = picker(R.string.season, 0, 100, coordinates.season)
         val episode = picker(R.string.next_catalog_episodes, 1, 2000, coordinates.episode)
         AlertDialog.Builder(ctx).setTitle(R.string.next_catalog_manual).setView(row).setPositiveButton(android.R.string.ok) { _, _ ->
-            season.clearFocus(); episode.clearFocus(); coordinates = coordinates.copy(season = season.value, episode = episode.value); episodeTitle = null; selectionChanged = true; updateActions()
+            season.clearFocus(); episode.clearFocus(); coordinates = coordinates.copy(season = season.value, episode = episode.value); episodeTitle = null; preferSavedResume = false; selectionChanged = true; updateActions()
         }.setNegativeButton(android.R.string.cancel, null).show()
     }
     private fun setBusy(busy: Boolean) {
@@ -1062,6 +1069,30 @@ class CatalogDetailFragment : Fragment() {
         spinner?.isVisible = busy; cancel?.isVisible = busy
         if (busy) { status?.isVisible = true; cancel?.requestFocus() } else play?.requestFocus()
     }
+    /** Local IDs are meaningful only on their original page, never on a tracker or fallback source. */
+    private fun savedResume(page: LoadResponse): CatalogNativeResume? {
+        if (!preferSavedResume || arguments?.containsKey("cloudResumePercent") == true) return null
+        val parent=page.getId()
+        val latest=DataStoreHelper.getLastWatched(parent)
+        val latestId=latest?.episodeId
+        if (latest != null && latestId != null && latest.parentId == parent && !latest.isFromDownload)
+            return CatalogNativeResume(parent,latestId,latest.season,latest.episode)
+        val args=arguments ?: return null
+        if (!args.containsKey("resumeId") || !args.containsKey("sourceParent") || args.getInt("sourceParent") != parent) return null
+        return CatalogNativeResume(parent,args.getInt("resumeId"),args.getInt("resumeSeason").takeIf { args.containsKey("resumeSeason") },args.getInt("resumeEpisode").takeIf { args.containsKey("resumeEpisode") })
+    }
+
+    private suspend fun trackerPlaybackHint(media: TrackingTitle, coordinate: CatalogCoordinates, hint: CatalogEpisodeHint): CatalogEpisodeHint {
+        if (hint.aired != null || sourcePage != null || media.kind != TrackingKind.ANIME) return hint
+        val provider=TrackingRegistry.active(profile) as? CatalogEpisodeMetadataProvider ?: return hint
+        val identity=TrackingRegistry.identity(profile)
+        val metadata=withTimeoutOrNull(12_000L) {
+            withContext(Dispatchers.IO) { CatalogLocalization.attempt { provider.episodeMetadata(identity,media,coordinate.season,"en") } }
+        }?.filter { it.season == coordinate.season && it.episode == coordinate.episode }?.singleOrNull() ?: return hint
+        if (DataStoreHelper.currentAccount != profile || TrackingRegistry.active(profile) !== provider) return hint
+        return CatalogEpisodeHint((hint.titles+listOfNotNull(metadata.title)).distinct(),metadata.firstAiredMs ?: hint.aired)
+    }
+
     private fun startPlayback() {
         val item = entry ?: return
         if (playback?.isActive == true || DataStoreHelper.currentAccount != profile || future(item) || sourcePage?.comingSoon == true) return
@@ -1075,19 +1106,25 @@ class CatalogDetailFragment : Fragment() {
         playback = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 // Wait briefly for the official localized metadata already requested by the detail page.
-                withTimeoutOrNull(8000L) { sourceJob?.join() }
-                withTimeoutOrNull(4000L) { infoJob?.join() }
+                // The selected source must finish loading before native episode IDs are interpreted.
+                // Metadata is optional for local resume and must not delay it.
+                sourceJob?.join()
+                if (sourcePage == null) withTimeoutOrNull(4000L) { infoJob?.join() }
                 val current = entry ?: item
                 if (future(current) || sourcePage?.comingSoon == true) { status?.setText(R.string.next_catalog_no_playable); return@launch }
-                val selected = coordinates
+                val origin=sourcePage
+                val nativeResume=withContext(Dispatchers.IO) { origin?.let(::savedResume) }
+                val selected = if (nativeResume != null) CatalogCoordinates(nativeResume.season ?: 1,nativeResume.episode ?: coordinates.episode,DataStoreHelper.getDub(nativeResume.parentId)) else coordinates
                 val trackerMeta = enrichedEpisodes[selected.season]?.firstOrNull { it.episode == selected.episode }
                 val originalTitle = episodes.orEmpty().firstOrNull { it.season == selected.season && it.episode == selected.episode }?.title
-                val hint = CatalogEpisodeHint(listOfNotNull(episodeTitle,originalTitle,trackerMeta?.title).distinct(),trackerMeta?.firstAiredMs)
-                val resolver = CatalogResolver(ctx, current.media, info?.aliases.orEmpty(), sourcePage, animeFillerCoordinates,hint)
-                if (resolver.names.isEmpty()) { status?.setText(R.string.next_catalog_no_sources); return@launch }
-                val first = withContext(Dispatchers.IO) {
-                    resolver.first(selected) { name -> statusView?.post { if (isAdded && status === statusView) statusView?.text = getString(R.string.next_catalog_checking, name) } }
+                val hint = trackerPlaybackHint(current.media,selected,CatalogEpisodeHint(listOfNotNull(episodeTitle,originalTitle,trackerMeta?.title).distinct(),trackerMeta?.firstAiredMs))
+                val aliases=info?.aliases.orEmpty()
+                val fillers=animeFillerCoordinates
+                val (resolver,first) = withContext(Dispatchers.IO) {
+                    val resolver=CatalogResolver(ctx,current.media,aliases,origin,fillers,hint)
+                    resolver to resolver.first(selected,nativeResume) { name -> statusView?.post { if (isAdded && status === statusView) statusView?.text = getString(R.string.next_catalog_checking, name) } }
                 }
+                if (resolver.names.isEmpty()) { status?.setText(R.string.next_catalog_no_sources); return@launch }
                 if (!resolver.active()) return@launch
                 if (first == null) { status?.setText(R.string.next_catalog_no_playable); return@launch }
                 val (sourceIndex, resolved) = first
@@ -1136,16 +1173,23 @@ class CatalogDetailFragment : Fragment() {
                     selectionChanged = true; visibleSeason = null; seasonPage = 0
                     populateSourceEpisodes(page)
                 }
+                if (nativeResume != null) {
+                    val native=resolved.episodes[resolved.selectedIndex]
+                    arguments?.remove("resumeId")
+                    if (origin != null && origin.apiName == page.apiName && origin.uniqueUrl == page.uniqueUrl)
+                        coordinates=CatalogCoordinates(native.season ?: 1,native.episode,resolved.audio)
+                }
                 activity?.navigate(R.id.global_to_navigation_player, playerArgs)
                 status?.isVisible = false
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { status?.setText(R.string.next_catalog_no_playable) }
+            catch (e: Exception) { android.util.Log.w("NextCatalogPlayback","Episode resolution failed: ${e.javaClass.simpleName}"); status?.setText(R.string.next_catalog_no_playable) }
             finally { setBusy(false) }
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("overviewExpanded", overviewExpanded)
+        outState.putBoolean("preferSavedResume",preferSavedResume)
         outState.putInt("season", coordinates.season); outState.putInt("episode", coordinates.episode)
         outState.putString("audio", coordinates.audio?.name); outState.putString("episodeTitle", episodeTitle); outState.putBoolean("selectionChanged", selectionChanged)
         visibleSeason?.let { outState.putInt("visibleEpisodeSeason",it) }
